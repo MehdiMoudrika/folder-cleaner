@@ -14,6 +14,8 @@ regex.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 blake3.workspace = true
+rayon.workspace = true
+windows.workspace = true
 trash.workspace = true
 dunce.workspace = true
 

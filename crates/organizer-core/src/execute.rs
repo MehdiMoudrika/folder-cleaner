@@ -423,7 +423,7 @@ fn copy_verify_delete(
     Ok(())
 }
 
-fn hash_file(p: &Path) -> Result<blake3::Hash> {
+pub(crate) fn hash_file(p: &Path) -> Result<blake3::Hash> {
     let mut f = fs::File::open(p).map_err(|e| crate::error::io(p, e))?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = [0u8; 65536];
