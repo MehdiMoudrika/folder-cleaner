@@ -2,6 +2,16 @@
    Palette is fixed: teal accent, amber secondary, four pastels, neutral slate.
    No purple, violet, indigo, magenta or fuchsia values anywhere. */
 
+/* Plus Jakarta Sans, variable (weights 200-800), SIL Open Font License.
+   Bundled locally so the app renders identically offline. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../assets/fonts/plus-jakarta-sans-var.woff2") format("woff2");
+}
+
 :root {
   color-scheme: light;
 

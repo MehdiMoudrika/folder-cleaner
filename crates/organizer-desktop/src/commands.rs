@@ -292,7 +292,7 @@ fn run_info(run_id: String, records: &[OpRecord]) -> Option<RunInfo> {
     let undone_sources: HashSet<&PathBuf> = records
         .iter()
         .filter(|r| r.op == "undo_move" && r.status == "done")
-        .filter_map(|r| r.src.as_ref())
+        .filter_map(|r| r.dst.as_ref())
         .collect();
     let undone = records.iter().any(|r| r.op == "undo_end");
     let done_moves: Vec<&OpRecord> = records

@@ -38,8 +38,11 @@ function render(name) {
   if (!root || !screen) return;
   active = name;
   root.replaceChildren();
-  screen(root, context);
+  // Reset shell-owned state (nav highlight, search text, filter slot) BEFORE
+  // the screen renders, so a screen can install its own filter and search
+  // handler without the shell wiping them straight away.
   onChange(name);
+  screen(root, context);
 }
 
 export function go(name) {

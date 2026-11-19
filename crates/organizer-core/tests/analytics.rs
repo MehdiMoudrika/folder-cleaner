@@ -48,10 +48,12 @@ fn mv(seq: u64, ts: &str, src: &str, dst: &str, size: Option<u64>) -> String {
     v.to_string()
 }
 
-fn undo(seq: u64, ts: &str, src: &str, dst: &str) -> String {
+fn undo(seq: u64, ts: &str, from: &str, to: &str) -> String {
+    // Same shape as execute's journal: src is the organized path being
+    // reversed, dst is where it was restored to.
     json!({
         "seq": seq, "ts": ts, "op": "undo_move", "status": "done",
-        "src": src, "dst": dst
+        "src": from, "dst": to
     })
     .to_string()
 }
@@ -158,7 +160,7 @@ fn undone_moves_do_not_count() {
             start(1, &a, root),
             mv(2, &a, r"C:\root\a.jpg", r"C:\root\Images\a.jpg", Some(100)),
             mv(3, &a, r"C:\root\b.jpg", r"C:\root\Images\b.jpg", Some(300)),
-            undo(4, &a, r"C:\root\a.jpg", r"C:\root\Images\a.jpg"),
+            undo(4, &a, r"C:\root\Images\a.jpg", r"C:\root\a.jpg"),
             end(5, &a, "completed"),
         ],
     );
@@ -167,7 +169,10 @@ fn undone_moves_do_not_count() {
     assert_eq!(a.totals.bytes, 300);
     assert_eq!(a.totals.undos, 1);
     assert_eq!(a.categories[0].moves, 1);
-    assert_eq!(a.daily.last().unwrap().moves, 0);
+    assert_eq!(a.categories[0].bytes, 300);
+    // Nothing may remain in the day bucket of the reversed move.
+    assert_eq!(a.daily.iter().map(|day| day.moves).sum::<u64>(), 1);
+    assert_eq!(a.daily.iter().map(|day| day.bytes).sum::<u64>(), 300);
 }
 
 #[test]

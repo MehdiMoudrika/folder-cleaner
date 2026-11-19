@@ -181,10 +181,14 @@ fn aggregate(
     first: NaiveDate,
     today: NaiveDate,
 ) -> Aggregate {
+    // `undo_move` is journaled like a move: src is where the file was put by
+    // the original move (the organized path) and dst is where it was restored
+    // to. Pairing on dst is what links an undo back to the move it reverses;
+    // pairing on src would never match.
     let undone: HashSet<PathBuf> = records
         .iter()
         .filter(|r| r.op == "undo_move" && r.status == "done")
-        .filter_map(|r| r.src.clone())
+        .filter_map(|r| r.dst.clone())
         .collect();
     let move_sources: HashSet<PathBuf> = records
         .iter()
