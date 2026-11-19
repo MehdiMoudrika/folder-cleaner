@@ -1,0 +1,135 @@
+/* Window chrome and app frame. */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-canvas);
+  border-radius: var(--radius-window);
+  overflow: hidden;
+}
+
+body.maximized .shell {
+  border-radius: 0;
+}
+
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  height: var(--titlebar-height);
+  flex: 0 0 var(--titlebar-height);
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--line-soft);
+  user-select: none;
+}
+
+.titlebar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
+  padding: 0 18px;
+}
+
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 9px;
+  box-shadow: var(--shadow-control);
+}
+
+.brand-word {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+/* Only this empty strip starts a window drag; buttons and inputs never do. */
+.titlebar__drag {
+  flex: 1 1 auto;
+  min-width: 40px;
+}
+
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+}
+
+.winbtn {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.winbtn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.winbtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.winbtn:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.winbtn--close:hover {
+  background: var(--danger);
+  color: var(--text-inverse);
+}
+
+.app {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-canvas);
+}
+
+.boot-card {
+  max-width: 440px;
+  padding: 32px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+}
+
+.boot-card__eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-primary);
+}
+
+.boot-card h1 {
+  margin-top: 6px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.boot-card__body {
+  margin-top: 8px;
+  color: var(--text-muted);
+}
