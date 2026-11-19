@@ -8,5 +8,6 @@ pub mod rules;
 pub mod safety;
 pub mod scan;
 pub mod undo;
+pub mod watch;
 
 pub use error::{Error, Result};
