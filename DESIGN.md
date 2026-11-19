@@ -53,3 +53,5 @@ organizer-gui  (bin, phase 3): eframe/egui over the same core
 2. Cleanup suggestions: duplicates (size -> partial hash -> blake3, rayon), junk, stale, old installers; trash integration for confirmed cleanups.
 3. egui GUI + tray/watch (notify, opt-in) + Task Scheduler verb. DONE: GUI tabs (organize plan editor with per-row selection and preview, cleanup suggestions with confidence/selection and recycle confirmation, rules editor validated by compiling, history with undo preview, watch settings + log), tray hide-on-close while watching, watch engine with debounce + data-dir retrigger guard, CLI `watch` and `schedule add/remove/list`.
 4. Polish: treemap, context-menu verb, rules import/export, optional installer.
+5. Desktop UI v2: Tauri v2 shell, file-type catalog, journal analytics dashboard. See
+   `docs/design/2026-11-19-desktop-ui.md` (confirmed).

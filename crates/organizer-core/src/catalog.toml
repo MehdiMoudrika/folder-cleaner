@@ -1,0 +1,205 @@
+[[categories]]
+id = "apps"
+label = "Applications"
+destination = "Apps"
+extensions = [
+  "exe", "msi", "msix", "appx", "apk", "aab", "ipa", "dmg", "pkg", "deb", "rpm", "appimage",
+]
+
+[[categories]]
+id = "torrents"
+label = "Torrents"
+destination = "Torrents"
+extensions = ["torrent"]
+
+[[categories]]
+id = "subtitles"
+label = "Subtitles"
+destination = "Subtitles"
+extensions = ["srt", "vtt", "ass", "ssa", "sub", "idx", "sbv"]
+
+[[categories]]
+id = "disk-images"
+label = "Disk Images"
+destination = "Disk Images"
+extensions = ["iso", "img", "vhd", "vhdx", "vmdk", "qcow2", "cue", "mdf", "nrg"]
+
+[[categories]]
+id = "3d-cad"
+label = "3D and CAD"
+destination = "3D and CAD"
+extensions = [
+  "obj", "fbx", "stl", "blend", "gltf", "glb", "3ds", "dae", "step", "stp", "iges", "igs",
+  "dwg", "dxf", "skp",
+]
+
+[[categories]]
+id = "ebooks"
+label = "Ebooks"
+destination = "Ebooks"
+extensions = ["epub", "mobi", "azw", "azw3", "fb2", "cbz", "cbr", "djvu"]
+
+[[categories]]
+id = "fonts"
+label = "Fonts"
+destination = "Fonts"
+extensions = ["ttf", "otf", "woff", "woff2", "fon", "ttc", "dfont", "pfb"]
+
+[[categories]]
+id = "code"
+label = "Source Code"
+destination = "Code"
+extensions = [
+  "rs", "py", "js", "tsx", "jsx", "java", "c", "h", "cpp", "hpp", "cs", "go", "rb", "php",
+  "swift", "kt", "lua", "sh", "ps1", "bat", "cmd", "sql", "html", "css", "scss", "json",
+  "yaml", "yml", "toml", "xml", "ipynb", "vue", "svelte", "dart",
+]
+
+[[categories]]
+id = "archives"
+label = "Archives"
+destination = "Archives"
+extensions = [
+  "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst", "cab", "arj", "ace", "lha",
+  "lz", "lzma",
+]
+
+[[categories]]
+id = "images"
+label = "Images"
+destination = "Images"
+extensions = [
+  "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "svg", "raw",
+  "cr2", "nef", "arw", "dng", "ico", "avif", "jfif", "jxl", "ppm", "pgm", "tga", "dds",
+]
+
+[[categories]]
+id = "videos"
+label = "Videos"
+destination = "Videos"
+extensions = [
+  "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "ts", "3gp",
+  "ogv", "mts", "m2ts", "vob", "rmvb", "asf", "f4v",
+]
+
+[[categories]]
+id = "audio"
+label = "Audio"
+destination = "Audio"
+extensions = [
+  "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "aiff", "alac", "mid", "midi",
+]
+
+[[categories]]
+id = "documents"
+label = "Documents"
+destination = "Documents"
+extensions = ["pdf", "doc", "docx", "odt", "rtf", "txt", "md", "tex", "pages", "xps"]
+
+[[categories]]
+id = "spreadsheets"
+label = "Spreadsheets"
+destination = "Spreadsheets"
+extensions = ["xls", "xlsx", "ods", "csv", "tsv", "numbers"]
+
+[[categories]]
+id = "presentations"
+label = "Presentations"
+destination = "Presentations"
+extensions = ["ppt", "pptx", "odp", "key"]
+
+[[categories]]
+id = "databases"
+label = "Databases"
+destination = "Databases"
+extensions = ["db", "sqlite", "sqlite3", "mdb", "accdb", "dbf", "parquet"]
+
+[[categories]]
+id = "design"
+label = "Design"
+destination = "Design"
+extensions = ["psd", "ai", "indd", "xcf", "sketch", "fig", "afdesign", "afphoto", "cdr"]
+
+[[categories]]
+id = "roms"
+label = "Game ROMs"
+destination = "ROMs"
+extensions = ["gba", "gb", "gbc", "nds", "n64", "z64", "nes", "snes", "smc", "sfc"]
+
+[[categories]]
+id = "data-logs"
+label = "Data and Logs"
+destination = "Data and Logs"
+extensions = ["log", "jsonl", "ndjson", "dat"]
+
+[[categories]]
+id = "config"
+label = "Configuration"
+destination = "Config"
+extensions = ["ini", "cfg", "conf", "properties", "env", "plist", "reg"]
+
+[[categories]]
+id = "shortcuts"
+label = "Shortcuts"
+destination = "Shortcuts"
+extensions = ["lnk", "url", "webloc", "desktop"]
+
+[[categories]]
+id = "certificates"
+label = "Certificates"
+destination = "Certificates"
+extensions = ["cer", "crt", "pem", "pfx", "p12"]
+
+[[categories]]
+id = "email"
+label = "Email"
+destination = "Email"
+extensions = ["eml", "msg", "mbox", "ost", "pst"]
+
+[[categories]]
+id = "calendars"
+label = "Calendars"
+destination = "Calendars"
+extensions = ["ics", "vcf"]
+
+[[categories]]
+id = "vm"
+label = "Virtual Machines"
+destination = "Virtual Machines"
+extensions = ["ova", "ovf", "vbox", "vmx"]
+
+[[categories]]
+id = "playlists"
+label = "Playlists"
+destination = "Playlists"
+extensions = ["m3u", "m3u8"]
+
+[[categories]]
+id = "security"
+label = "Security Keys"
+destination = "Security Keys"
+extensions = ["asc", "sig", "gpg", "pgp", "kbx"]
+
+[[categories]]
+id = "scripts"
+label = "Scripts"
+destination = "Scripts"
+extensions = ["ahk", "nsi", "iss", "vbs", "vbe", "wsf"]
+
+[[categories]]
+id = "gis"
+label = "GIS and Maps"
+destination = "GIS and Maps"
+extensions = ["geojson", "kml", "kmz", "gpx", "gpkg", "shp", "shx"]
+
+[[categories]]
+id = "music-production"
+label = "Music Production"
+destination = "Music Production"
+extensions = ["flp", "als", "aup", "ptx", "rpp"]
+
+[[categories]]
+id = "scientific"
+label = "Scientific Data"
+destination = "Scientific Data"
+extensions = ["mat", "sav", "dta", "sas7bdat", "h5", "hdf5", "nc", "fits"]
