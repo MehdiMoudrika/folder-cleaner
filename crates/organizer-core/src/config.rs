@@ -1,5 +1,6 @@
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// What to do when the destination file already exists.
@@ -95,6 +96,10 @@ pub struct Config {
     pub cleanup: CleanupSettings,
     #[serde(default = "default_rules")]
     pub rules: Vec<RuleConfig>,
+    /// Per-extension destination overrides. An empty value disables the
+    /// extension (the file is left alone). User rules still win.
+    #[serde(default)]
+    pub filetypes: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -103,6 +108,7 @@ impl Default for Config {
             settings: Settings::default(),
             cleanup: CleanupSettings::default(),
             rules: default_rules(),
+            filetypes: BTreeMap::new(),
         }
     }
 }

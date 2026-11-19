@@ -1,3 +1,4 @@
+use organizer_core::catalog::Catalog;
 use organizer_core::config::{Config, RuleConfig, Settings};
 use organizer_core::rules::{self, RuleSet};
 use organizer_core::safety::SafetyPolicy;
@@ -17,12 +18,20 @@ fn file(path: &str, size: u64) -> ScannedFile {
 }
 
 fn compile_with(rules: Vec<RuleConfig>) -> RuleSet {
+    // Isolate the user rules: an empty destination disables each catalog
+    // extension, so no catalog rule is appended and "no match" keeps meaning
+    // "none of the rules passed here matched".
+    let filetypes = Catalog::builtin()
+        .extensions()
+        .map(|e| (e.to_string(), String::new()))
+        .collect();
     let cfg = Config {
         settings: Settings {
             protect_system: false,
             ..Default::default()
         },
         rules,
+        filetypes,
         ..Default::default()
     };
     let policy = SafetyPolicy::from_settings(&cfg.settings);

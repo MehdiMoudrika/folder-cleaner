@@ -1,3 +1,4 @@
+use crate::catalog::Catalog;
 use crate::config::{Config, RuleConfig};
 use crate::safety::{self, SafetyPolicy};
 use crate::scan::ScannedFile;
@@ -5,7 +6,7 @@ use crate::{Error, Result};
 use chrono::{DateTime, Local, NaiveDate};
 use globset::{Glob, GlobMatcher};
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A rule with pre-compiled matchers. All present conditions must match.
@@ -29,12 +30,59 @@ pub struct RuleSet {
     pub rules: Vec<CompiledRule>,
 }
 
+/// Compile the ordered rule set: user rules first (they always win), then
+/// per-extension `[filetypes]` overrides sorted by extension, then catalog
+/// categories filling every extension no override touched.
 pub fn compile(cfg: &Config, policy: &SafetyPolicy) -> Result<RuleSet> {
-    let rules = cfg
+    let mut rules = cfg
         .rules
         .iter()
         .map(|r| compile_rule(r, policy))
         .collect::<Result<Vec<_>>>()?;
+
+    // Normalise keys and keep deterministic (BTreeMap) order.
+    let mut overrides: BTreeMap<String, String> = BTreeMap::new();
+    for (ext, dest) in &cfg.filetypes {
+        let key = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        if !key.is_empty() {
+            overrides.insert(key, dest.clone());
+        }
+    }
+
+    for (ext, dest) in &overrides {
+        // An empty destination is a deliberate "leave this type alone".
+        if dest.trim().is_empty() {
+            continue;
+        }
+        let rule = RuleConfig {
+            name: format!("Override: {ext}"),
+            extensions: vec![ext.clone()],
+            destination: dest.clone(),
+            ..Default::default()
+        };
+        rules.push(compile_rule(&rule, policy)?);
+    }
+
+    let catalog = Catalog::builtin();
+    for category in &catalog.categories {
+        let extensions: Vec<String> = category
+            .extensions
+            .iter()
+            .filter(|e| !overrides.contains_key(*e))
+            .cloned()
+            .collect();
+        if extensions.is_empty() {
+            continue;
+        }
+        let rule = RuleConfig {
+            name: format!("Catalog: {}", category.label),
+            extensions,
+            destination: category.destination.clone(),
+            ..Default::default()
+        };
+        rules.push(compile_rule(&rule, policy)?);
+    }
+
     Ok(RuleSet { rules })
 }
 
