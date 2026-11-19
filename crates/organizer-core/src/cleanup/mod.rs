@@ -81,6 +81,18 @@ pub fn suggest(
     suggestions.sort_by(|a, b| {
         kind_order(a.kind)
             .cmp(&kind_order(b.kind))
+            .then_with(|| {
+                // Empty folders: deepest first, so children are recycled
+                // before their parents (both in preview and in apply).
+                if a.kind == SuggestionKind::EmptyFolder && b.kind == SuggestionKind::EmptyFolder {
+                    b.path
+                        .components()
+                        .count()
+                        .cmp(&a.path.components().count())
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
             .then(b.size.cmp(&a.size))
             .then(a.path.cmp(&b.path))
     });

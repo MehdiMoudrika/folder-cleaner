@@ -272,6 +272,18 @@ fn protected_never_suggested() {
 }
 
 #[test]
+fn empty_folders_exported_deepest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("parent").join("empty2")).unwrap();
+    let report = run_suggest(root, &small_settings());
+    let empties: Vec<&cleanup::Suggestion> = of_kind(&report, SuggestionKind::EmptyFolder);
+    let child_pos = empties.iter().position(|s| s.path.ends_with("empty2")).unwrap();
+    let parent_pos = empties.iter().position(|s| s.path.ends_with("parent")).unwrap();
+    assert!(child_pos < parent_pos, "children must be deleted before parents");
+}
+
+#[test]
 fn savings_equal_sum_of_suggested_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

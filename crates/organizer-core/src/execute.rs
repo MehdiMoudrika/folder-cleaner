@@ -133,6 +133,9 @@ pub fn execute(
         ..Default::default()
     };
     let mut claimed: HashSet<PathBuf> = HashSet::new();
+    // Paths already (or virtually, in dry-run) recycled this run, so nested
+    // empty-folder previews match what apply will actually do.
+    let mut removed: HashSet<PathBuf> = HashSet::new();
 
     for action in &plan.actions {
         let (src, dst, rule) = match action {
@@ -142,7 +145,17 @@ pub fn execute(
                 continue;
             }
             Action::Delete { path, reason, kind } => {
-                handle_delete(path, reason, kind, policy, bin, journal, dry_run, &mut report);
+                handle_delete(
+                    path,
+                    reason,
+                    kind,
+                    policy,
+                    bin,
+                    journal,
+                    dry_run,
+                    &mut report,
+                    &mut removed,
+                );
                 continue;
             }
         };
@@ -268,6 +281,7 @@ fn handle_delete(
     journal: &mut Journal,
     dry_run: bool,
     report: &mut RunReport,
+    removed: &mut HashSet<PathBuf>,
 ) {
     let md = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -299,8 +313,15 @@ fn handle_delete(
         return;
     }
     if md.is_dir() {
+        // Empty means: no children, or only children already (or virtually)
+        // recycled earlier in this run.
         let still_empty = fs::read_dir(safety::long_path(path))
-            .map(|mut d| d.next().is_none())
+            .map(|rd| {
+                rd.flatten().all(|child| {
+                    let cp = dunce::simplified(&child.path()).to_path_buf();
+                    removed.contains(&cp)
+                })
+            })
             .unwrap_or(false);
         if !still_empty {
             report
@@ -317,6 +338,7 @@ fn handle_delete(
     }
     if dry_run {
         report.recycled.push(path.to_path_buf());
+        removed.insert(path.to_path_buf());
         return;
     }
     match bin.send_to_bin(path) {
@@ -328,6 +350,7 @@ fn handle_delete(
                 return;
             }
             report.recycled.push(path.to_path_buf());
+            removed.insert(path.to_path_buf());
         }
         Err(e) => report.errors.push((path.to_path_buf(), e.to_string())),
     }

@@ -151,3 +151,51 @@ fn delete_empty_folder_recycled() {
     assert!(!folder.exists());
     assert_eq!(bin.names(), vec!["empty".to_string()]);
 }
+
+fn nested_empty_plan(root: &Path) -> Plan {
+    let parent = root.join("parent");
+    let child = parent.join("empty2");
+    std::fs::create_dir_all(&child).unwrap();
+    // Child first (deepest-first), as exported by suggest.
+    Plan {
+        root: root.to_path_buf(),
+        created_utc: "test".into(),
+        conflict: ConflictPolicy::Rename,
+        actions: vec![
+            Action::Delete {
+                path: child,
+                reason: "empty folder".into(),
+                kind: "empty_folder".into(),
+            },
+            Action::Delete {
+                path: parent,
+                reason: "empty folder".into(),
+                kind: "empty_folder".into(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn dry_run_simulates_nested_empty_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let p = nested_empty_plan(root);
+    let mut j = Journal::memory("dry");
+    let report = execute::execute(&p, &policy(), &FakeBin::new(root.join("bin")), &mut j, true).unwrap();
+    assert_eq!(report.recycled.len(), 2, "parent must preview as removable after child");
+    assert!(root.join("parent").join("empty2").exists());
+    assert!(root.join("parent").exists());
+}
+
+#[test]
+fn apply_nested_empty_child_first_recycles_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let p = nested_empty_plan(root);
+    let bin = FakeBin::new(root.join("bin"));
+    let mut j = Journal::create(&root.join("runs"), "del-nested", root).unwrap();
+    let report = execute::execute(&p, &policy(), &bin, &mut j, false).unwrap();
+    assert_eq!(report.recycled.len(), 2);
+    assert!(!root.join("parent").exists());
+}

@@ -1,5 +1,12 @@
 # Phase 2 Cleanup Suggestions Implementation Plan
 
+> STATUS 2026-11-19: PHASE 2 COMPLETE. Tasks 1-3 done. cargo test --workspace: 69/69 green.
+> Smoke pass: suggest/export/dry-run/apply/undo-listing; real Recycle Bin verified with one
+> throwaway file. Rulings: (1) std volume_serial_number/file_index are unstable -> hardlink ids
+> via windows-rs GetFileInformationByHandle on the partial-hash handle (one open per candidate);
+> (2) nested empty folders: export deepest-first + dry-run simulates prior removals via a
+> removed-set so preview matches apply (regression tests added).
+
 > REQUIRED SUB-SKILL: superpowers:executing-plans + test-driven-development (inline).
 
 **Goal:** Suggest-only cleanup (duplicates, junk, stale, old installers, empty folders) with reasons/sizes/last-access/savings; confirmed deletions via Recycle Bin, journaled, undo-listed.

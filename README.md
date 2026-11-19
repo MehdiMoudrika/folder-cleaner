@@ -44,6 +44,26 @@ organizer undo 20261119-184143 --apply
 organizer rules                         # show effective rules
 ```
 
+Cleanup suggestions (phase 2, suggest-only):
+
+```powershell
+organizer suggest C:\Users\me\Downloads                 # all categories
+organizer suggest C:\Users\me\Downloads --kind duplicates
+organizer suggest C:\Users\me\Downloads --out cleanup.toml
+# edit cleanup.toml: delete the lines you do NOT want recycled
+organizer run C:\Users\me\Downloads --plan cleanup.toml            # preview
+organizer run C:\Users\me\Downloads --plan cleanup.toml --apply    # Recycle Bin only
+organizer undo <RUN_ID>                                  # lists bin restores
+```
+
+Categories: duplicates (size -> partial hash -> full BLAKE3, parallel; one copy
+of each group kept; hardlink twins are not duplicates), temp/leftover files
+(.tmp/.bak/.old/~$*/.crdownload/.partial/.organizer-part), zero-byte files,
+empty folders (nested collapse, deepest first), old installers in Downloads
+(low-confidence heuristic), large cold files (low confidence: NTFS last-access
+is often stale). Every suggestion shows reason, size, dates, confidence, and
+the report shows potential savings. Nothing is ever auto-deleted.
+
 Save and edit a plan between phases:
 
 ```powershell
@@ -65,6 +85,12 @@ include_hidden = false
 include_system = false
 extra_protected = ["C:\\Users\\me\\Important"]
 exclude_globs = ["*.part", "~$*"]
+
+[cleanup]
+duplicates_min_size = 4096        # bytes; smaller files never deduped
+large_file_min_size = 104857600   # 100 MiB
+cold_days = 180
+installer_age_days = 90
 
 [[rules]]
 name = "Executables"
@@ -109,23 +135,27 @@ Do not point it at real data until the throwaway round-trip behaves as you
 expect. Note: a throwaway folder under `AppData\Local\Temp` will be refused by
 design (AppData is protected); use Documents or another non-protected location.
 
-Automated suite: `cargo test --workspace` (46 tests: rules engine, conflict
-handling, safety classification, junctions, long paths, journal, undo).
+Automated suite: `cargo test --workspace` (69 tests: rules engine, conflict
+handling, safety classification, junctions, long paths, journal, undo,
+duplicates/hardlinks/locked files, junk, empty folders, stale heuristics,
+recycle-only deletes).
 
 ## Known limitations (deliberate)
 
 - Recycle Bin restore has no reliable Windows API: undo reverses moves
   automatically and lists recycled files for manual restore from the bin.
-- Cleanup suggestions (duplicates, old installers, junk) are phase 2.
-- Hardlink-aware dedupe, registry-based installer detection: phase 2+.
+- Hardlink twins are collapsed via GetFileInformationByHandle (not reported
+  as duplicates). Registry-based installer detection: later enhancement.
+- Large-cold suggestions are low confidence: NTFS last-access updates are
+  commonly disabled system-wide.
 - Watch mode / tray / GUI (egui): phase 3. Treemap, context menu: phase 4.
 - `source_under` matching is case-sensitive on path components.
 
 ## Layout
 
 ```
-crates/organizer-core   engine: config, rules, scan, safety, plan, execute, journal, undo
+crates/organizer-core   engine: config, rules, scan, safety, plan, execute, journal, undo, cleanup
 crates/organizer-cli    clap CLI (dry-run default)
 DESIGN.md               confirmed design + decision log
-docs/plans/             implementation plan
+docs/plans/             implementation plans
 ```

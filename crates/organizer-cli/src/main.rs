@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use organizer_core::cleanup::{self, SuggestionKind};
 use organizer_core::config::{self, Config};
 use organizer_core::execute::{self, RunReport, WindowsBin};
 use organizer_core::journal::{self, Journal};
@@ -55,6 +56,18 @@ enum Cmd {
         #[arg(long)]
         plan: Option<PathBuf>,
     },
+    /// Suggest cleanup candidates (never deletes anything by itself)
+    Suggest {
+        root: PathBuf,
+        /// Restrict to one category
+        #[arg(long, value_enum, default_value = "all")]
+        kind: KindFilter,
+        /// Export suggestions as an editable Delete-action plan (.toml/.json)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// List past runs
     History,
     /// Reverse a run (preview by default; --apply to execute)
@@ -65,6 +78,31 @@ enum Cmd {
     },
     /// Show the effective config and rules
     Rules,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum KindFilter {
+    All,
+    Duplicates,
+    ZeroByte,
+    Temp,
+    EmptyFolders,
+    LargeCold,
+    OldInstallers,
+}
+
+impl KindFilter {
+    fn matches(self, k: SuggestionKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Duplicates => k == SuggestionKind::Duplicate,
+            Self::ZeroByte => k == SuggestionKind::ZeroByte,
+            Self::Temp => k == SuggestionKind::TempLeftover,
+            Self::EmptyFolders => k == SuggestionKind::EmptyFolder,
+            Self::LargeCold => k == SuggestionKind::LargeCold,
+            Self::OldInstallers => k == SuggestionKind::OldInstaller,
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -122,6 +160,80 @@ fn main() -> Result<()> {
                 let report = execute::execute(&plan, &policy, &WindowsBin, &mut j, true)?;
                 print_report(&report);
                 println!("dry-run: nothing changed. Re-run with --apply to execute.");
+            }
+        }
+        Cmd::Suggest {
+            root,
+            kind,
+            out,
+            json,
+        } => {
+            let cfg = load_config(&cli)?;
+            let policy = SafetyPolicy::from_settings(&cfg.settings);
+            let root = organizer_core::safety::canonical_lossy(root);
+            if !root.is_dir() {
+                bail!("{} is not an existing directory", root.display());
+            }
+            let config_path = cli.config.clone().unwrap_or_else(config::locate_config);
+            let exclude_paths = vec![data_dir(&cli), config_path];
+            let scanned = scan::scan(&root, &policy, &cfg.settings.exclude_globs, &exclude_paths)?;
+            let report = cleanup::suggest(
+                &root,
+                &policy,
+                &cfg.cleanup,
+                &scanned,
+                &cfg.settings.exclude_globs,
+                &exclude_paths,
+            )?;
+            let selected: Vec<&cleanup::Suggestion> = report
+                .suggestions
+                .iter()
+                .filter(|s| kind.matches(s.kind))
+                .collect();
+            print_suggestions(&selected, &report.notes);
+            let savings: u64 = selected.iter().map(|s| s.size).sum();
+            println!(
+                "summary: {} suggestions, potential savings {} (scanned {} files)",
+                selected.len(),
+                human_bytes(savings),
+                report.scanned_files
+            );
+            if let Some(out) = out {
+                let actions: Vec<Action> = selected
+                    .iter()
+                    .map(|s| Action::Delete {
+                        path: s.path.clone(),
+                        reason: s.reason.clone(),
+                        kind: serde_json::to_value(s.kind)
+                            .ok()
+                            .and_then(|v| v.as_str().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "cleanup".into()),
+                    })
+                    .collect();
+                let plan = Plan {
+                    root: root.clone(),
+                    created_utc: chrono::Utc::now()
+                        .format("%Y-%m-%dT%H:%M:%SZ")
+                        .to_string(),
+                    conflict: cfg.settings.conflict,
+                    actions,
+                };
+                let text = if *json || out.extension().is_some_and(|e| e == "json") {
+                    plan.to_json()?
+                } else {
+                    plan.to_toml()?
+                };
+                fs::write(out, text)
+                    .with_context(|| format!("writing {}", out.display()))?;
+                println!(
+                    "wrote {} delete actions to {} - edit to deselect, then: organizer run {} --plan {} --apply (Recycle Bin only)",
+                    plan.actions.len(),
+                    out.display(),
+                    root.display(),
+                    out.display()
+                );
+            } else {
+                println!("nothing deleted. Use --out FILE to export an editable cleanup plan.");
             }
         }
         Cmd::History => {
@@ -326,13 +438,62 @@ fn print_skip_summary(plan: &Plan) {
     }
 }
 
+fn print_suggestions(selected: &[&cleanup::Suggestion], notes: &[String]) {
+    let sections: [(SuggestionKind, &str); 6] = [
+        (SuggestionKind::Duplicate, "DUPLICATES (one copy of each group is kept)"),
+        (SuggestionKind::TempLeftover, "TEMP / LEFTOVER FILES"),
+        (SuggestionKind::ZeroByte, "ZERO-BYTE FILES"),
+        (SuggestionKind::EmptyFolder, "EMPTY FOLDERS"),
+        (SuggestionKind::OldInstaller, "OLD INSTALLERS (heuristic, low confidence)"),
+        (SuggestionKind::LargeCold, "LARGE COLD FILES (low confidence, verify last-access)"),
+    ];
+    let mut idx = 0usize;
+    for (kind, header) in sections {
+        let group: Vec<&&cleanup::Suggestion> =
+            selected.iter().filter(|s| s.kind == kind).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let bytes: u64 = group.iter().map(|s| s.size).sum();
+        println!("{header}  [{} items, {}]", group.len(), human_bytes(bytes));
+        for s in group {
+            idx += 1;
+            let conf = match s.confidence {
+                cleanup::Confidence::High => "high",
+                cleanup::Confidence::Medium => "medium",
+                cleanup::Confidence::Low => "low",
+            };
+            let fmt = |t: Option<std::time::SystemTime>| {
+                t.map(|t| {
+                    chrono::DateTime::<chrono::Local>::from(t)
+                        .format("%Y-%m-%d")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "?".into())
+            };
+            println!("  [{idx}] {}", s.path.display());
+            println!(
+                "      {} | {conf} | modified {} | accessed {} | {}",
+                human_bytes(s.size),
+                fmt(s.last_modified),
+                fmt(s.last_access),
+                s.reason
+            );
+        }
+    }
+    for n in notes {
+        println!("note: {n}");
+    }
+}
+
 fn print_report(report: &RunReport) {
     let verb = if report.dry_run { "WOULD MOVE" } else { "MOVED" };
     for (src, dst) in &report.moves {
         println!("{verb:<10} {} -> {}", src.display(), dst.display());
     }
     for p in &report.recycled {
-        println!("RECYCLED   {}", p.display());
+        let verb = if report.dry_run { "WOULD RECYCLE" } else { "RECYCLED" };
+        println!("{verb:<10} {}", p.display());
     }
     let mut by_reason: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, reason) in &report.skipped {
