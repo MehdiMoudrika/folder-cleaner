@@ -69,6 +69,9 @@ fn main() {
             commands::watch_apply,
             commands::watch_stop,
             commands::pick_folder,
+            commands::env_info,
+            commands::open_path,
+            commands::quit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Tauri application");

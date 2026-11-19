@@ -1,4 +1,13 @@
 import { win } from "./ipc.js";
+import { renderShell } from "./shell.js";
+import { bind, register, start } from "./router.js";
+import * as dashboard from "./dashboard.js";
+import * as organize from "./organize.js";
+import * as cleanup from "./cleanup.js";
+import * as filetypes from "./filetypes.js";
+import * as rules from "./rules.js";
+import * as history from "./history.js";
+import * as watch from "./watch.js";
 
 const body = document.body;
 
@@ -33,5 +42,21 @@ function wireCaption() {
 }
 
 wireCaption();
-window.addEventListener("resize", () => { void syncMaximized(); });
+window.addEventListener("resize", () => {
+  void syncMaximized();
+});
 void syncMaximized();
+
+const root = document.getElementById("app");
+const ctx = renderShell(root);
+bind(document.getElementById("screen"), ctx);
+
+register("dashboard", dashboard.render);
+register("organize", organize.render);
+register("cleanup", cleanup.render);
+register("filetypes", filetypes.render);
+register("rules", rules.render);
+register("history", history.render);
+register("watch", watch.render);
+
+start("dashboard");

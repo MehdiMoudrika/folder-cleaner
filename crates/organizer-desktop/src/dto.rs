@@ -614,6 +614,15 @@ impl WatchEventDto {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvInfo {
+    pub machine: String,
+    pub user: String,
+    pub data_dir: String,
+    pub config_path: String,
+}
+
 /// Journal file signature used by the analytics cache: path, mtime, len.
 pub type JournalStamp = (PathBuf, SystemTime, u64);
 

@@ -3,7 +3,7 @@
 //! blocking pool and reports through `ipc::Channel<Progress>`.
 
 use crate::dto::{
-    stamp_of, CatalogDto, CleanupReportDto, ConfigDto, ExecutedDto, JournalStamp, PlanDto,
+    stamp_of, CatalogDto, CleanupReportDto, ConfigDto, EnvInfo, ExecutedDto, JournalStamp, PlanDto,
     Progress, RuleDto, RunInfo, RunReportDto, ScanPlanDto, UndoReportDto, WatchEventDto,
     WatchSettingsDto, WatchStatusDto,
 };
@@ -624,8 +624,59 @@ pub fn stop_watching_from_tray(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-// ------------------------------------------------------------------ dialog
+// ------------------------------------------------------------------ system
 
+#[tauri::command]
+pub async fn env_info() -> EnvInfo {
+    EnvInfo {
+        machine: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into()),
+        user: std::env::var("USERNAME").unwrap_or_else(|_| "Local user".into()),
+        data_dir: data_dir().display().to_string(),
+        config_path: config_path().display().to_string(),
+    }
+}
+
+/// Reveal the data folder or open the config in the default editor. Only these
+/// two targets exist, so the webview cannot ask for an arbitrary path.
+#[tauri::command]
+pub async fn open_path(which: String) -> Result<(), String> {
+    let target = match which.as_str() {
+        "data" => {
+            let dir = data_dir();
+            std::fs::create_dir_all(&dir).map_err(to_err)?;
+            dir
+        }
+        "config" => {
+            let path = config_path();
+            if !path.exists() {
+                organizer_core::config::init_config(&path).map_err(to_err)?;
+            }
+            path
+        }
+        other => return Err(format!("unknown target '{other}'")),
+    };
+    std::process::Command::new("explorer")
+        .arg(&target)
+        .spawn()
+        .map(|_| ())
+        .map_err(to_err)
+}
+
+/// Quit from the avatar menu: stop watchers, then exit. Unlike closing the
+/// window while a watcher runs, this always ends the process.
+#[tauri::command]
+pub async fn quit(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(state) = app.try_state::<AppState>() {
+            state.watch().stop_all();
+        }
+        app.exit(0);
+    })
+    .await
+    .map_err(to_err)
+}
+
+// ------------------------------------------------------------------ dialog
 /// Folder picker owned by the Tauri window, so it can never open behind it.
 #[tauri::command]
 pub async fn pick_folder(window: tauri::Window) -> Option<String> {
