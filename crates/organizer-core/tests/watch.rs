@@ -151,3 +151,34 @@ fn watch_never_deletes_and_ignores_data_dir_writes() {
     assert!(root.join("Images").join("photo.jpg").exists());
     handle.stop();
 }
+
+#[test]
+fn guarded_watch_waits_for_op_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let data = root.join("data");
+    let lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let guard = lock.lock().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let handle = watch::spawn_guarded(
+        root.clone(),
+        cfg(),
+        data,
+        Duration::from_millis(300),
+        tx,
+        lock.clone(),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    write(&root.join("held.jpg"), "h");
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        !root.join("Images").join("held.jpg").exists(),
+        "watch ran while the operation lock was held"
+    );
+    drop(guard);
+    let got = wait_organized(&rx, Duration::from_secs(20));
+    assert!(got.is_some(), "watch did not run after the lock was released");
+    assert!(root.join("Images").join("held.jpg").exists());
+    handle.stop();
+}

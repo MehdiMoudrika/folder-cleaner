@@ -18,9 +18,8 @@ pub struct WindowsBin;
 
 impl Recycle for WindowsBin {
     fn send_to_bin(&self, path: &Path) -> Result<()> {
-        trash::delete(path).map_err(|e| {
-            Error::Other(format!("recycle bin failed for {}: {e}", path.display()))
-        })
+        trash::delete(path)
+            .map_err(|e| Error::Other(format!("recycle bin failed for {}: {e}", path.display())))
     }
 }
 
@@ -61,9 +60,7 @@ pub fn resolve_conflict(
         ));
     }
     match policy {
-        ConflictPolicy::Skip => Ok(Resolution::Skip(
-            "destination exists (policy: skip)".into(),
-        )),
+        ConflictPolicy::Skip => Ok(Resolution::Skip("destination exists (policy: skip)".into())),
         ConflictPolicy::Rename => {
             let parent = dst.parent().unwrap_or(Path::new(".")).to_path_buf();
             let stem = dst
@@ -71,7 +68,10 @@ pub fn resolve_conflict(
                 .and_then(|s| s.to_str())
                 .unwrap_or("file")
                 .to_string();
-            let ext = dst.extension().and_then(|s| s.to_str()).map(|s| s.to_string());
+            let ext = dst
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string());
             for n in 1..=1000u32 {
                 let name = match &ext {
                     Some(e) => format!("{stem} ({n}).{e}"),
@@ -128,6 +128,19 @@ pub fn execute(
     journal: &mut Journal,
     dry_run: bool,
 ) -> Result<RunReport> {
+    execute_with_progress(plan, policy, bin, journal, dry_run, &mut |_, _| {})
+}
+
+/// Same as [`execute`], calling `progress(done, total)` after each plan
+/// action so a UI can show a real bar. Keep the callback cheap.
+pub fn execute_with_progress(
+    plan: &Plan,
+    policy: &SafetyPolicy,
+    bin: &dyn Recycle,
+    journal: &mut Journal,
+    dry_run: bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<RunReport> {
     let mut report = RunReport {
         dry_run,
         ..Default::default()
@@ -136,133 +149,23 @@ pub fn execute(
     // Paths already (or virtually, in dry-run) recycled this run, so nested
     // empty-folder previews match what apply will actually do.
     let mut removed: HashSet<PathBuf> = HashSet::new();
+    let total = plan.actions.len();
 
-    for action in &plan.actions {
-        let (src, dst, rule) = match action {
-            Action::Move { src, dst, rule } => (src, dst, rule.as_str()),
-            Action::Skip { src, reason } => {
-                report.skipped.push((src.clone(), reason.clone()));
-                continue;
-            }
-            Action::Delete { path, reason, kind } => {
-                handle_delete(
-                    path,
-                    reason,
-                    kind,
-                    policy,
-                    bin,
-                    journal,
-                    dry_run,
-                    &mut report,
-                    &mut removed,
-                );
-                continue;
-            }
-        };
-
-        let md = match fs::symlink_metadata(src) {
-            Ok(m) => m,
-            Err(_) => {
-                report
-                    .skipped
-                    .push((src.clone(), "source vanished before execute".into()));
-                continue;
-            }
-        };
-        if !md.is_file() {
-            report
-                .skipped
-                .push((src.clone(), "source is not a regular file".into()));
-            continue;
-        }
-        let attrs = crate::scan::attributes(&md);
-        if safety::is_reparse(attrs) {
-            report
-                .skipped
-                .push((src.clone(), "source became a reparse point".into()));
-            continue;
-        }
-        if safety::is_cloud(attrs) {
-            report
-                .skipped
-                .push((src.clone(), "cloud placeholder (never opened)".into()));
-            continue;
-        }
-        if policy.is_protected(src) {
-            report
-                .skipped
-                .push((src.clone(), "source is protected".into()));
-            continue;
-        }
-        if policy.is_protected(dst) {
-            report.skipped.push((
-                src.clone(),
-                format!("destination {} is protected", dst.display()),
-            ));
-            continue;
-        }
-
-        let resolution = match resolve_conflict(src, dst, plan.conflict, &claimed) {
-            Ok(r) => r,
-            Err(e) => {
-                report.errors.push((src.clone(), e.to_string()));
-                continue;
-            }
-        };
-        let final_dst = match resolution {
-            Resolution::MoveTo(p) => p,
-            Resolution::Skip(reason) => {
-                report.skipped.push((src.clone(), reason));
-                continue;
-            }
-            Resolution::Replace {
-                final_dst,
-                recycle_existing,
-            } => {
-                if dry_run {
-                    final_dst
-                } else {
-                    if let Err(e) = bin.send_to_bin(&recycle_existing) {
-                        report.errors.push((
-                            src.clone(),
-                            format!("could not recycle existing destination: {e}"),
-                        ));
-                        continue;
-                    }
-                    let mut rec = OpRecord::recycle(&recycle_existing);
-                    rec.size = fs::symlink_metadata(&recycle_existing)
-                        .ok()
-                        .map(|m| m.len());
-                    journal.push(rec)?;
-                    report.recycled.push(recycle_existing);
-                    final_dst
-                }
-            }
-        };
-        claimed.insert(final_dst.clone());
-
-        if dry_run {
-            report.moves.push((src.clone(), final_dst));
-            report.bytes += md.len();
-            continue;
-        }
-
-        if let Some(parent) = final_dst.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                report
-                    .errors
-                    .push((src.clone(), format!("create destination dir: {e}")));
-                continue;
-            }
-        }
-        match perform_move(src, &final_dst, journal, "move", Some(rule)) {
-            Ok(()) => {
-                report.moves.push((src.clone(), final_dst));
-                report.bytes += md.len();
-            }
-            Err(e) => report.errors.push((src.clone(), e.to_string())),
-        }
+    for (index, action) in plan.actions.iter().enumerate() {
+        run_action(
+            action,
+            plan.conflict,
+            policy,
+            bin,
+            journal,
+            dry_run,
+            &mut report,
+            &mut claimed,
+            &mut removed,
+        )?;
+        progress(index + 1, total);
     }
+
     let status = if dry_run {
         "dry_run"
     } else if report.errors.is_empty() {
@@ -272,6 +175,139 @@ pub fn execute(
     };
     journal.finish(status)?;
     Ok(report)
+}
+
+/// One plan action, re-validated. Extracted so the loop above can report
+/// progress exactly once per action, including skips and failures.
+#[allow(clippy::too_many_arguments)]
+fn run_action(
+    action: &Action,
+    conflict: ConflictPolicy,
+    policy: &SafetyPolicy,
+    bin: &dyn Recycle,
+    journal: &mut Journal,
+    dry_run: bool,
+    report: &mut RunReport,
+    claimed: &mut HashSet<PathBuf>,
+    removed: &mut HashSet<PathBuf>,
+) -> Result<()> {
+    let (src, dst, rule) = match action {
+        Action::Move { src, dst, rule } => (src, dst, rule.as_str()),
+        Action::Skip { src, reason } => {
+            report.skipped.push((src.clone(), reason.clone()));
+            return Ok(());
+        }
+        Action::Delete { path, reason, kind } => {
+            handle_delete(
+                path, reason, kind, policy, bin, journal, dry_run, report, removed,
+            );
+            return Ok(());
+        }
+    };
+
+    let md = match fs::symlink_metadata(src) {
+        Ok(m) => m,
+        Err(_) => {
+            report
+                .skipped
+                .push((src.clone(), "source vanished before execute".into()));
+            return Ok(());
+        }
+    };
+    if !md.is_file() {
+        report
+            .skipped
+            .push((src.clone(), "source is not a regular file".into()));
+        return Ok(());
+    }
+    let attrs = crate::scan::attributes(&md);
+    if safety::is_reparse(attrs) {
+        report
+            .skipped
+            .push((src.clone(), "source became a reparse point".into()));
+        return Ok(());
+    }
+    if safety::is_cloud(attrs) {
+        report
+            .skipped
+            .push((src.clone(), "cloud placeholder (never opened)".into()));
+        return Ok(());
+    }
+    if policy.is_protected(src) {
+        report
+            .skipped
+            .push((src.clone(), "source is protected".into()));
+        return Ok(());
+    }
+    if policy.is_protected(dst) {
+        report.skipped.push((
+            src.clone(),
+            format!("destination {} is protected", dst.display()),
+        ));
+        return Ok(());
+    }
+
+    let resolution = match resolve_conflict(src, dst, conflict, claimed) {
+        Ok(r) => r,
+        Err(e) => {
+            report.errors.push((src.clone(), e.to_string()));
+            return Ok(());
+        }
+    };
+    let final_dst = match resolution {
+        Resolution::MoveTo(p) => p,
+        Resolution::Skip(reason) => {
+            report.skipped.push((src.clone(), reason));
+            return Ok(());
+        }
+        Resolution::Replace {
+            final_dst,
+            recycle_existing,
+        } => {
+            if dry_run {
+                final_dst
+            } else {
+                if let Err(e) = bin.send_to_bin(&recycle_existing) {
+                    report.errors.push((
+                        src.clone(),
+                        format!("could not recycle existing destination: {e}"),
+                    ));
+                    return Ok(());
+                }
+                let mut rec = OpRecord::recycle(&recycle_existing);
+                rec.size = fs::symlink_metadata(&recycle_existing)
+                    .ok()
+                    .map(|m| m.len());
+                journal.push(rec)?;
+                report.recycled.push(recycle_existing);
+                final_dst
+            }
+        }
+    };
+    claimed.insert(final_dst.clone());
+
+    if dry_run {
+        report.moves.push((src.clone(), final_dst));
+        report.bytes += md.len();
+        return Ok(());
+    }
+
+    if let Some(parent) = final_dst.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            report
+                .errors
+                .push((src.clone(), format!("create destination dir: {e}")));
+            return Ok(());
+        }
+    }
+    match perform_move(src, &final_dst, journal, "move", Some(rule)) {
+        Ok(()) => {
+            report.moves.push((src.clone(), final_dst));
+            report.bytes += md.len();
+        }
+        Err(e) => report.errors.push((src.clone(), e.to_string())),
+    }
+    Ok(())
 }
 
 /// Cleanup deletion: Recycle Bin only, with full run-time re-validation.
@@ -304,10 +340,9 @@ fn handle_delete(
         return;
     }
     if safety::is_cloud(attrs) {
-        report.skipped.push((
-            path.to_path_buf(),
-            "cloud placeholder never deleted".into(),
-        ));
+        report
+            .skipped
+            .push((path.to_path_buf(), "cloud placeholder never deleted".into()));
         return;
     }
     if policy.is_protected(path) {
@@ -334,10 +369,9 @@ fn handle_delete(
             return;
         }
     } else if !md.is_file() {
-        report.skipped.push((
-            path.to_path_buf(),
-            "not a regular file or folder".into(),
-        ));
+        report
+            .skipped
+            .push((path.to_path_buf(), "not a regular file or folder".into()));
         return;
     }
     if dry_run {
@@ -381,8 +415,7 @@ pub fn perform_move(
             Ok(())
         }
         Err(e)
-            if e.kind() == std::io::ErrorKind::CrossesDevices
-                || e.raw_os_error() == Some(17) =>
+            if e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(17) =>
         {
             copy_verify_delete(src, dst, &s, &d, journal, op, rule, size)
         }

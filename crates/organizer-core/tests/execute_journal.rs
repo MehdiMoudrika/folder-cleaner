@@ -274,3 +274,28 @@ fn legacy_journal_without_new_fields_still_parses() {
     assert_eq!(recs.len(), 3);
     assert!(recs[1].size.is_none());
 }
+
+#[test]
+fn execute_with_progress_reports_each_action() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut actions = Vec::new();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        let src = root.join(name);
+        write(&src, "x");
+        actions.push(mv(src, root.join("Dest").join(name)));
+    }
+    let p = plan_with(root, actions);
+    let mut j = Journal::create(&root.join("runs"), "run-progress", root).unwrap();
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    execute::execute_with_progress(
+        &p,
+        &policy(),
+        &FakeBin::new(root.join("bin")),
+        &mut j,
+        false,
+        &mut |done, total| seen.push((done, total)),
+    )
+    .unwrap();
+    assert_eq!(seen, vec![(1, 3), (2, 3), (3, 3)]);
+}

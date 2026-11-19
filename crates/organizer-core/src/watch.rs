@@ -12,7 +12,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,7 +64,12 @@ pub fn organize_once(root: &Path, cfg: &Config, data_dir: &Path) -> Result<(Stri
         )));
     }
     let exclude_paths = vec![data_dir.to_path_buf()];
-    let scanned = scan::scan(&root_c, &policy, &cfg.settings.exclude_globs, &exclude_paths)?;
+    let scanned = scan::scan(
+        &root_c,
+        &policy,
+        &cfg.settings.exclude_globs,
+        &exclude_paths,
+    )?;
     let p = plan::build(&root_c, &scanned, &rs, cfg.settings.conflict);
     if p.move_count() == 0 {
         return Ok((String::new(), 0));
@@ -107,6 +112,30 @@ pub fn spawn(
     debounce: Duration,
     tx: mpsc::Sender<WatchEvent>,
 ) -> Result<WatchHandle> {
+    spawn_inner(root, cfg, data_dir, debounce, tx, None)
+}
+
+/// Same as [`spawn`], but every organize pass holds `lock` for its whole
+/// duration so a watcher can never interleave with a manual execute or undo.
+pub fn spawn_guarded(
+    root: PathBuf,
+    cfg: Config,
+    data_dir: PathBuf,
+    debounce: Duration,
+    tx: mpsc::Sender<WatchEvent>,
+    lock: Arc<Mutex<()>>,
+) -> Result<WatchHandle> {
+    spawn_inner(root, cfg, data_dir, debounce, tx, Some(lock))
+}
+
+fn spawn_inner(
+    root: PathBuf,
+    cfg: Config,
+    data_dir: PathBuf,
+    debounce: Duration,
+    tx: mpsc::Sender<WatchEvent>,
+    lock: Option<Arc<Mutex<()>>>,
+) -> Result<WatchHandle> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let thread = std::thread::spawn(move || {
@@ -119,10 +148,7 @@ pub fn spawn(
             }
         };
         if let Err(e) = watcher.watch(&root, RecursiveMode::Recursive) {
-            let _ = tx.send(WatchEvent::Error(format!(
-                "watch {}: {e}",
-                root.display()
-            )));
+            let _ = tx.send(WatchEvent::Error(format!("watch {}: {e}", root.display())));
             return;
         }
         let _ = tx.send(WatchEvent::Started(root.clone()));
@@ -149,7 +175,14 @@ pub fn spawn(
                     if let Some(d) = deadline {
                         if Instant::now() >= d {
                             deadline = None;
-                            match organize_once(&root, &cfg, &data_dir) {
+                            let result = match &lock {
+                                Some(guard) => {
+                                    let _held = guard.lock().unwrap_or_else(|e| e.into_inner());
+                                    organize_once(&root, &cfg, &data_dir)
+                                }
+                                None => organize_once(&root, &cfg, &data_dir),
+                            };
+                            match result {
                                 Ok((run_id, moves)) => {
                                     let _ = tx.send(WatchEvent::Organized {
                                         root: root.clone(),
