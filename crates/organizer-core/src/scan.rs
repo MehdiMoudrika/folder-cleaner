@@ -11,6 +11,9 @@ pub struct ScannedFile {
     pub size: u64,
     pub modified: SystemTime,
     pub created: Option<SystemTime>,
+    /// May be unreliable on Windows: NTFS last-access updates are often
+    /// disabled system-wide. Cleanup suggestions label this caveat.
+    pub accessed: Option<SystemTime>,
     /// Windows FILE_ATTRIBUTE_* bits (0 on other platforms).
     pub attrs: u32,
 }
@@ -195,6 +198,7 @@ pub fn scan(
                     size: md.len(),
                     modified: md.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                     created: md.created().ok(),
+                    accessed: md.accessed().ok(),
                     attrs,
                 });
             }

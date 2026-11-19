@@ -11,6 +11,7 @@ fn file(path: &str, size: u64) -> ScannedFile {
         size,
         modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1_750_000_000),
         created: None,
+        accessed: None,
         attrs: 0,
     }
 }
@@ -22,6 +23,7 @@ fn compile_with(rules: Vec<RuleConfig>) -> RuleSet {
             ..Default::default()
         },
         rules,
+        ..Default::default()
     };
     let policy = SafetyPolicy::from_settings(&cfg.settings);
     rules::compile(&cfg, &policy).unwrap()
@@ -175,6 +177,7 @@ fn compile_rejects_invalid_rules() {
                 ..Default::default()
             },
             rules: vec![r],
+            ..Default::default()
         };
         let policy = SafetyPolicy::from_settings(&cfg.settings);
         assert!(rules::compile(&cfg, &policy).is_err());
@@ -191,6 +194,7 @@ fn compile_rejects_protected_absolute_destination() {
             ..Default::default()
         },
         rules: vec![ext_rule("Bad", &["txt"], dir.path().to_str().unwrap())],
+        ..Default::default()
     };
     let policy = SafetyPolicy::from_settings(&cfg.settings);
     assert!(rules::compile(&cfg, &policy).is_err());

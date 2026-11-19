@@ -141,6 +141,10 @@ pub fn execute(
                 report.skipped.push((src.clone(), reason.clone()));
                 continue;
             }
+            Action::Delete { path, reason, kind } => {
+                handle_delete(path, reason, kind, policy, bin, journal, dry_run, &mut report);
+                continue;
+            }
         };
 
         let md = match fs::symlink_metadata(src) {
@@ -251,6 +255,82 @@ pub fn execute(
     };
     journal.finish(status)?;
     Ok(report)
+}
+
+/// Cleanup deletion: Recycle Bin only, with full run-time re-validation.
+/// Folders must still be empty at execute time (TOCTOU re-check).
+fn handle_delete(
+    path: &Path,
+    reason: &str,
+    kind: &str,
+    policy: &SafetyPolicy,
+    bin: &dyn Recycle,
+    journal: &mut Journal,
+    dry_run: bool,
+    report: &mut RunReport,
+) {
+    let md = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => {
+            report
+                .skipped
+                .push((path.to_path_buf(), "target vanished before execute".into()));
+            return;
+        }
+    };
+    let attrs = crate::scan::attributes(&md);
+    if safety::is_reparse(attrs) {
+        report
+            .skipped
+            .push((path.to_path_buf(), "reparse point never deleted".into()));
+        return;
+    }
+    if safety::is_cloud(attrs) {
+        report.skipped.push((
+            path.to_path_buf(),
+            "cloud placeholder never deleted".into(),
+        ));
+        return;
+    }
+    if policy.is_protected(path) {
+        report
+            .skipped
+            .push((path.to_path_buf(), "protected path".into()));
+        return;
+    }
+    if md.is_dir() {
+        let still_empty = fs::read_dir(safety::long_path(path))
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(false);
+        if !still_empty {
+            report
+                .skipped
+                .push((path.to_path_buf(), "folder is no longer empty".into()));
+            return;
+        }
+    } else if !md.is_file() {
+        report.skipped.push((
+            path.to_path_buf(),
+            "not a regular file or folder".into(),
+        ));
+        return;
+    }
+    if dry_run {
+        report.recycled.push(path.to_path_buf());
+        return;
+    }
+    match bin.send_to_bin(path) {
+        Ok(()) => {
+            let mut rec = OpRecord::recycle(path);
+            rec.detail = Some(format!("{kind}: {reason}"));
+            if let Err(e) = journal.push(rec) {
+                report.errors.push((path.to_path_buf(), e.to_string()));
+                return;
+            }
+            report.recycled.push(path.to_path_buf());
+        }
+        Err(e) => report.errors.push((path.to_path_buf(), e.to_string())),
+    }
 }
 
 /// Same-volume rename; on ERROR_NOT_SAME_DEVICE fall back to

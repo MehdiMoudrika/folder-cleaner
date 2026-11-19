@@ -91,6 +91,8 @@ pub struct RuleConfig {
 pub struct Config {
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub cleanup: CleanupSettings,
     #[serde(default = "default_rules")]
     pub rules: Vec<RuleConfig>,
 }
@@ -99,7 +101,49 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             settings: Settings::default(),
+            cleanup: CleanupSettings::default(),
             rules: default_rules(),
+        }
+    }
+}
+
+/// Thresholds for cleanup suggestions (phase 2). All sizes in bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupSettings {
+    /// Files smaller than this are never considered duplicates.
+    #[serde(default = "d_duplicates_min_size")]
+    pub duplicates_min_size: u64,
+    /// "Large file" threshold for cold-file suggestions.
+    #[serde(default = "d_large_file_min_size")]
+    pub large_file_min_size: u64,
+    /// Days without access before a large file is "cold".
+    #[serde(default = "d_cold_days")]
+    pub cold_days: u64,
+    /// Days since modification before a Downloads installer is "old".
+    #[serde(default = "d_installer_age_days")]
+    pub installer_age_days: u64,
+}
+
+fn d_duplicates_min_size() -> u64 {
+    4096
+}
+fn d_large_file_min_size() -> u64 {
+    104_857_600
+}
+fn d_cold_days() -> u64 {
+    180
+}
+fn d_installer_age_days() -> u64 {
+    90
+}
+
+impl Default for CleanupSettings {
+    fn default() -> Self {
+        Self {
+            duplicates_min_size: d_duplicates_min_size(),
+            large_file_min_size: d_large_file_min_size(),
+            cold_days: d_cold_days(),
+            installer_age_days: d_installer_age_days(),
         }
     }
 }

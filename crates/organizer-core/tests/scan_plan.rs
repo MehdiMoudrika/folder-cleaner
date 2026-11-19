@@ -205,6 +205,7 @@ fn plan_moves_and_already_in_place() {
     // mystery.xyz is unmatched: no action at all.
     assert!(!p.actions.iter().any(|a| match a {
         Action::Move { src, .. } | Action::Skip { src, .. } => src.ends_with("mystery.xyz"),
+        Action::Delete { path, .. } => path.ends_with("mystery.xyz"),
     }));
 }
 

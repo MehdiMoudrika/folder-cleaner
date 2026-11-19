@@ -19,6 +19,15 @@ pub enum Action {
         src: PathBuf,
         reason: String,
     },
+    /// Cleanup suggestion promoted to an action. Executes ONLY via the
+    /// Recycle Bin, never permanent delete. `kind` is a free-form label
+    /// (e.g. "duplicate", "temp_leftover") kept as a string so plans stay
+    /// editable and forward-compatible.
+    Delete {
+        path: PathBuf,
+        reason: String,
+        kind: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
