@@ -228,3 +228,49 @@ fn execute_protected_destination_refused() {
     assert!(src.exists());
     assert!(!dst.exists());
 }
+
+#[test]
+fn move_and_recycle_records_carry_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("sized.txt");
+    std::fs::write(&src, vec![b'x'; 1234]).unwrap();
+    let dst = root.join("Dest").join("sized.txt");
+    let p = plan_with(root, vec![mv(src.clone(), dst.clone())]);
+    let mut j = Journal::create(&root.join("runs"), "run-size", root).unwrap();
+    execute::execute(&p, &policy(), &FakeBin::new(root.join("bin")), &mut j, false).unwrap();
+    let records = journal::read_records(&j.path).unwrap();
+    let moved = records.iter().find(|r| r.op == "move").unwrap();
+    assert_eq!(moved.size, Some(1234));
+    let start = records.iter().find(|r| r.op == "run_start").unwrap();
+    assert_eq!(start.origin, None);
+
+    let junk = root.join("junk.txt");
+    std::fs::write(&junk, vec![b'y'; 40]).unwrap();
+    let mut j2 = Journal::create(&root.join("runs"), "run-rec", root).unwrap();
+    let del = plan_with(
+        root,
+        vec![Action::Delete {
+            path: junk,
+            reason: "test".into(),
+            kind: "junk".into(),
+        }],
+    );
+    execute::execute(&del, &policy(), &FakeBin::new(root.join("bin2")), &mut j2, false).unwrap();
+    let recs = journal::read_records(&j2.path).unwrap();
+    let recycled = recs.iter().find(|r| r.op == "recycle").unwrap();
+    assert_eq!(recycled.size, Some(40));
+}
+
+#[test]
+fn legacy_journal_without_new_fields_still_parses() {
+    let raw = r#"{"seq":1,"ts":"2026-01-01T00:00:00.000Z","op":"run_start","status":"info","detail":"C:\\x","path":"C:\\x"}
+{"seq":2,"ts":"2026-01-01T00:00:01.000Z","op":"move","status":"done","src":"C:\\x\\a.jpg","dst":"C:\\x\\Images\\a.jpg"}
+{"seq":3,"ts":"2026-01-01T00:00:02.000Z","op":"run_end","status":"completed"}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("legacy.jsonl");
+    std::fs::write(&p, raw).unwrap();
+    let recs = organizer_core::journal::read_records(&p).unwrap();
+    assert_eq!(recs.len(), 3);
+    assert!(recs[1].size.is_none());
+}

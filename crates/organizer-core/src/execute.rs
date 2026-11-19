@@ -229,7 +229,11 @@ pub fn execute(
                         ));
                         continue;
                     }
-                    journal.push(OpRecord::recycle(&recycle_existing))?;
+                    let mut rec = OpRecord::recycle(&recycle_existing);
+                    rec.size = fs::symlink_metadata(&recycle_existing)
+                        .ok()
+                        .map(|m| m.len());
+                    journal.push(rec)?;
                     report.recycled.push(recycle_existing);
                     final_dst
                 }
@@ -345,6 +349,7 @@ fn handle_delete(
         Ok(()) => {
             let mut rec = OpRecord::recycle(path);
             rec.detail = Some(format!("{kind}: {reason}"));
+            rec.size = md.is_file().then(|| md.len());
             if let Err(e) = journal.push(rec) {
                 report.errors.push((path.to_path_buf(), e.to_string()));
                 return;
@@ -367,18 +372,19 @@ pub fn perform_move(
     op: &str,
     rule: Option<&str>,
 ) -> Result<()> {
+    let size = fs::metadata(src).ok().map(|m| m.len());
     let s = safety::long_path(src);
     let d = safety::long_path(dst);
     match fs::rename(&s, &d) {
         Ok(()) => {
-            journal.push(move_record(op, src, dst, rule, None))?;
+            journal.push(move_record(op, src, dst, rule, None, size))?;
             Ok(())
         }
         Err(e)
             if e.kind() == std::io::ErrorKind::CrossesDevices
                 || e.raw_os_error() == Some(17) =>
         {
-            copy_verify_delete(src, dst, &s, &d, journal, op, rule)
+            copy_verify_delete(src, dst, &s, &d, journal, op, rule, size)
         }
         Err(e) => Err(crate::error::io(src, e)),
     }
@@ -390,12 +396,14 @@ fn move_record(
     dst: &Path,
     rule: Option<&str>,
     detail: Option<&str>,
+    size: Option<u64>,
 ) -> OpRecord {
     let mut rec = OpRecord::new(op, "done");
     rec.src = Some(src.to_path_buf());
     rec.dst = Some(dst.to_path_buf());
     rec.rule = rule.map(|r| r.to_string());
     rec.detail = detail.map(|d| d.to_string());
+    rec.size = size;
     rec
 }
 
@@ -407,6 +415,7 @@ fn copy_verify_delete(
     journal: &mut Journal,
     op: &str,
     rule: Option<&str>,
+    size: Option<u64>,
 ) -> Result<()> {
     let file_name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let mut tmp = dst.with_file_name(format!("{file_name}.organizer-part"));
@@ -442,7 +451,14 @@ fn copy_verify_delete(
             src.display()
         )));
     }
-    journal.push(move_record(op, src, dst, rule, Some("cross-volume copy+verify")))?;
+    journal.push(move_record(
+        op,
+        src,
+        dst,
+        rule,
+        Some("cross-volume copy+verify"),
+        size,
+    ))?;
     Ok(())
 }
 

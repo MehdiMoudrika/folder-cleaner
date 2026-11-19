@@ -24,6 +24,13 @@ pub struct OpRecord {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub detail: Option<String>,
+    /// Size in bytes at the time of the operation, when metadata was
+    /// available. Legacy journals omit it (and still parse).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub size: Option<u64>,
+    /// What started the run, e.g. "watch". Manual runs leave it unset.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub origin: Option<String>,
 }
 
 impl OpRecord {
@@ -38,6 +45,8 @@ impl OpRecord {
             rule: None,
             status: status.into(),
             detail: None,
+            size: None,
+            origin: None,
         }
     }
 
@@ -67,6 +76,17 @@ pub struct Journal {
 
 impl Journal {
     pub fn create(runs_dir: &Path, run_id: &str, root: &Path) -> Result<Journal> {
+        Self::create_tagged(runs_dir, run_id, root, None)
+    }
+
+    /// Same as [`Journal::create`], tagging `run_start` with what caused the
+    /// run (e.g. "watch"). `origin` is additive; old journals lack it.
+    pub fn create_tagged(
+        runs_dir: &Path,
+        run_id: &str,
+        root: &Path,
+        origin: Option<&str>,
+    ) -> Result<Journal> {
         fs::create_dir_all(runs_dir)
             .map_err(|e| Error::Journal(format!("create runs dir: {e}")))?;
         let path = runs_dir.join(format!("{run_id}.jsonl"));
@@ -86,6 +106,7 @@ impl Journal {
         };
         let mut start = OpRecord::info("run_start", &root.display().to_string());
         start.path = Some(root.to_path_buf());
+        start.origin = origin.map(|o| o.to_string());
         j.push(start)?;
         Ok(j)
     }

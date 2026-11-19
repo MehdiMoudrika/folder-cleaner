@@ -71,7 +71,7 @@ pub fn organize_once(root: &Path, cfg: &Config, data_dir: &Path) -> Result<(Stri
     }
     let runs = data_dir.join("runs");
     let run_id = journal::new_run_id(&runs);
-    let mut j = Journal::create(&runs, &run_id, &root_c)?;
+    let mut j = Journal::create_tagged(&runs, &run_id, &root_c, Some("watch"))?;
     let report = execute::execute(&p, &policy, &WindowsBin, &mut j, false)?;
     Ok((run_id, report.moves.len()))
 }
