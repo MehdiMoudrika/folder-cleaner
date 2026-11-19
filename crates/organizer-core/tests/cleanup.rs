@@ -4,7 +4,7 @@ use common::write;
 use organizer_core::cleanup::{self, Confidence, SuggestionKind};
 use organizer_core::config::{CleanupSettings, Settings};
 use organizer_core::safety::SafetyPolicy;
-use organizer_core::scan::{self, ScanResult};
+use organizer_core::scan;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

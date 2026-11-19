@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use organizer_core::execute::Recycle;
 use organizer_core::{Error, Result};
 use std::fs;

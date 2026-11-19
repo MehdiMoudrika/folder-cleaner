@@ -24,6 +24,10 @@
 | Rename default conflict | Skip default | Non-destructive, no silent data loss |
 | std MetadataExt for file attrs | windows-rs in MVP | FindFirstFile attrs cover reparse/cloud/hidden/system; fewer deps. windows-rs arrives if phase 2 needs it |
 | embed-manifest longPathAware in CLI build.rs | winresource/rc.exe | Pure Rust, no SDK rc.exe dependency; must live in bin crate (lib link-args do not propagate) |
+| notify 6 + debounce for watch mode | ReadDirectoryChangesW direct | Cross-platform API, sane event model; debounce coalesces editor/AV bursts |
+| Watch = move-only by construction | Watch with delete suggestions | plan::build never emits Delete; watch can therefore never recycle anything unattended |
+| schtasks /TR string builder | windows-rs Task Scheduler COM | Testable pure function, no COM plumbing; quoting unit-tested for spaces |
+| Tray close = hide while watching | Always exit on close | Watch mode is useless if closing the window stops it; Quit stays explicit |
 
 ## Safety model
 - Protected roots: windir, Program Files (both), ProgramData, %USERPROFILE%\AppData, user extra_protected. Prefix match on canonicalized paths (nearest-existing-ancestor canonicalization for not-yet-created destinations).
@@ -35,6 +39,7 @@
 - Overwrite-if-newer: existing destination goes to Recycle Bin FIRST (journaled), then move. Only when source mtime strictly newer.
 - Execute re-validates every plan action at run time (TOCTOU mitigation). Plan is a proposal, not a trust boundary.
 - Intra-plan destination collisions tracked with a claimed-paths set so dry-run preview matches real execution.
+- Watch mode: opt-in per folder, persisted in `data/watch.toml`; debounced; move-only by construction (no Delete actions can be produced); one journal per non-empty run; events under the data dir are ignored so journal writes cannot retrigger a run.
 
 ## Architecture
 ```
@@ -46,5 +51,5 @@ organizer-gui  (bin, phase 3): eframe/egui over the same core
 ## Phases
 1. MVP: config, rules (ext/glob/regex/size/date/source conditions, {year}/{month} tokens), scan+safety, plan/dry-run, execute (skip/rename/overwrite-if-newer), journal+undo, CLI, tests.
 2. Cleanup suggestions: duplicates (size -> partial hash -> blake3, rayon), junk, stale, old installers; trash integration for confirmed cleanups.
-3. egui GUI + tray/watch (notify, opt-in) + Task Scheduler verb.
+3. egui GUI + tray/watch (notify, opt-in) + Task Scheduler verb. DONE: GUI tabs (organize plan editor with per-row selection and preview, cleanup suggestions with confidence/selection and recycle confirmation, rules editor validated by compiling, history with undo preview, watch settings + log), tray hide-on-close while watching, watch engine with debounce + data-dir retrigger guard, CLI `watch` and `schedule add/remove/list`.
 4. Polish: treemap, context-menu verb, rules import/export, optional installer.

@@ -1,6 +1,6 @@
-# Folder Organizer (MVP)
+# Folder Organizer
 
-Safe, rule-based file organizer for Windows. Rust core library + CLI.
+Safe, rule-based file organizer for Windows. Rust core library + CLI + desktop GUI (egui).
 Dry-run by default. Full undo of moves. Deletions only ever go to the Recycle Bin.
 
 ## Safety model (non-negotiables)
@@ -28,7 +28,9 @@ Requires Rust (MSVC toolchain) and VS Build Tools with the C++ workload.
 ```powershell
 winget install Rustlang.Rustup     # or https://rustup.rs
 cargo build --release
-# single portable exe: target\release\organizer.exe (~3 MB)
+# portable exes:
+#   target\release\organizer.exe      (~4 MB) CLI
+#   target\release\organizer-gui.exe  (~8 MB) GUI, no WebView2 needed
 ```
 
 ## Quick start
@@ -71,6 +73,44 @@ organizer plan C:\Users\me\Downloads --out plan.toml
 # edit plan.toml (remove actions, change destinations)
 organizer run C:\Users\me\Downloads --plan plan.toml --apply
 ```
+
+## GUI (phase 3)
+
+`organizer-gui.exe` is a single portable binary (egui; no WebView2, no runtime install).
+
+- Organize: pick a folder, Scan, untick anything you do not want, Preview (re-validates
+  and shows conflict-resolved destinations), then Execute... behind a confirm dialog.
+- Cleanup: Suggest, review kind/path/size/confidence/reason, select, Recycle selected...
+  (confirm dialog; Recycle Bin only, never permanent delete).
+- Rules: add/remove/reorder rules, edit conditions and settings. Save compiles the rule
+  set first, so a broken regex or glob is reported instead of written.
+- History: every run with status and move count; Undo... previews the reversal first.
+- Watch: opt-in auto-organize (below).
+
+## Watch mode (opt-in)
+
+```powershell
+organizer watch C:\Users\me\Downloads --debounce-secs 5    # Ctrl+C to stop
+```
+
+- Filesystem events are debounced: a burst of writes produces one organize run.
+- Watch runs only ever MOVE files, apply the same safety policy, and journal every
+  non-empty run, so `organizer undo <RUN_ID>` works as usual.
+- Writes inside the journal/data folder never retrigger a run.
+- In the GUI, watch settings persist to `data/watch.toml` and re-arm on next launch.
+  Closing the window while watching hides to the tray and keeps organizing; use the
+  tray menu (Open / Quit) to return or exit.
+
+## Scheduled runs (Task Scheduler)
+
+```powershell
+organizer schedule add C:\Users\me\Downloads --time 09:30
+organizer schedule list
+organizer schedule remove C:\Users\me\Downloads
+```
+
+Creates a daily `FolderOrganizer\<folder>-<hash>` task running
+`organizer run <folder> --apply`. `schedule list` only queries, never writes.
 
 Config and journals live in `data/` next to the exe when writable (portable),
 else `%LOCALAPPDATA%\FolderOrganizer`. Override with `--config` / `--data-dir`.
@@ -135,10 +175,11 @@ Do not point it at real data until the throwaway round-trip behaves as you
 expect. Note: a throwaway folder under `AppData\Local\Temp` will be refused by
 design (AppData is protected); use Documents or another non-protected location.
 
-Automated suite: `cargo test --workspace` (69 tests: rules engine, conflict
+Automated suite: `cargo test --workspace` (84 tests: rules engine, conflict
 handling, safety classification, junctions, long paths, journal, undo,
 duplicates/hardlinks/locked files, junk, empty folders, stale heuristics,
-recycle-only deletes).
+recycle-only deletes, watch debounce/coalescing/never-delete, schtasks argument
+building, GUI rule-draft round-trip).
 
 ## Known limitations (deliberate)
 
@@ -148,14 +189,19 @@ recycle-only deletes).
   as duplicates). Registry-based installer detection: later enhancement.
 - Large-cold suggestions are low confidence: NTFS last-access updates are
   commonly disabled system-wide.
-- Watch mode / tray / GUI (egui): phase 3. Treemap, context menu: phase 4.
+- Watch mode reacts to filesystem events only; it does not catch writes made
+  while the app is closed (use `schedule` for that).
+- Undoing a watch run while that folder is still watched will be re-organized
+  by the next event; the undo dialog warns about this.
+- Treemap, context-menu verb, rules import/export, installer: phase 4.
 - `source_under` matching is case-sensitive on path components.
 
 ## Layout
 
 ```
-crates/organizer-core   engine: config, rules, scan, safety, plan, execute, journal, undo, cleanup
-crates/organizer-cli    clap CLI (dry-run default)
+crates/organizer-core   engine: config, rules, scan, safety, plan, execute, journal, undo, cleanup, watch
+crates/organizer-cli    clap CLI (dry-run default), watch + schedule verbs
+crates/organizer-gui    egui desktop app (plan editor, cleanup, rules, history, watch, tray)
 DESIGN.md               confirmed design + decision log
 docs/plans/             implementation plans
 ```

@@ -1,5 +1,14 @@
 # Phase 3 GUI + Watch Implementation Plan
 
+> STATUS 2026-11-19: PHASE 3 COMPLETE. Tasks 1-4 done. cargo test --workspace: 84/84 green
+> (core 74 incl. 5 watch, cli 4, gui 6). GUI verified by launching debug + release builds and
+> driving real clicks: plan table + preview, cleanup suggestions (12 found) + recycle confirm,
+> rules save (config written), history + undo (1 reversed), watch arm -> file auto-moved ->
+> close-to-tray still organizing -> disable -> clean exit. Rulings: (1) watch events arrive on a
+> plain thread, so the UI needs a 400 ms repaint tick while watchers are active (found in live
+> test: log lagged until input); (2) closing the window while watching hides to tray instead of
+> exiting; (3) undo dialog warns that a watched folder will re-organize restored files.
+
 > REQUIRED SUB-SKILL: superpowers:executing-plans + test-driven-development (inline).
 
 **Goal:** egui GUI (plan editor, cleanup view, rules editor, history/undo, watch tab + tray) over the same core; opt-in journaled watch mode; Task Scheduler integration via CLI.
