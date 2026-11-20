@@ -2,6 +2,8 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 /// What to do when the destination file already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,9 +224,16 @@ pub fn default_rules() -> Vec<RuleConfig> {
     ]
 }
 
-/// Portable-first data dir: `data/` next to the exe when writable,
-/// else %LOCALAPPDATA%\FolderOrganizer.
+/// Portable-first data dir: `data/` next to the exe when writable, else
+/// %LOCALAPPDATA%\FolderOrganizer. Resolved once per process: journals, config
+/// and watchers must never disagree about where the data lives, even when
+/// several commands resolve it concurrently.
 pub fn default_data_dir() -> PathBuf {
+    static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+    DATA_DIR.get_or_init(resolve_data_dir).clone()
+}
+
+fn resolve_data_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = dir.join("data");
@@ -240,7 +249,14 @@ pub fn default_data_dir() -> PathBuf {
 }
 
 fn dir_writable(dir: &Path) -> bool {
-    let probe = dir.join(".write-probe");
+    // A unique probe keeps two processes starting at once from stepping on
+    // each other's probe file (which used to push one caller to AppData).
+    static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+    let probe = dir.join(format!(
+        ".write-probe-{}-{}",
+        std::process::id(),
+        PROBE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(dir)
         .and_then(|_| std::fs::write(&probe, b"ok"))
         .and_then(|_| std::fs::remove_file(&probe))

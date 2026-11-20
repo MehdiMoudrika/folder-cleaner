@@ -1,6 +1,17 @@
-use organizer_core::config::{default_rules, Config, ConflictPolicy, Settings};
+use organizer_core::config::{default_data_dir, default_rules, Config, ConflictPolicy, Settings};
 use organizer_core::safety::{self, SafetyPolicy};
 use std::path::PathBuf;
+
+#[test]
+fn data_dir_resolves_once_for_the_process() {
+    let expected = default_data_dir();
+    let handles: Vec<_> = (0..16)
+        .map(|_| std::thread::spawn(default_data_dir))
+        .collect();
+    for handle in handles {
+        assert_eq!(handle.join().unwrap(), expected);
+    }
+}
 
 #[test]
 fn default_config_round_trips_through_toml() {
