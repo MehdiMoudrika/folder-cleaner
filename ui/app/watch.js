@@ -2,6 +2,7 @@
 // them; the backend owns the threads. The feed is a live, session-only view
 // of watch://event, newest first, capped at 200 lines.
 
+import { exclusionSummary } from "./exclusions.js";
 import { icon } from "./icons.js";
 import { invoke, listen } from "./ipc.js";
 import { el, formatNumber, pathCell, screenHeader } from "./ui.js";
@@ -66,6 +67,7 @@ export function render(root, ctx) {
   );
   banner.append(bannerIcon, bannerText);
   page.appendChild(banner);
+  page.appendChild(exclusionSummary(ctx, { note: "Apply reloads watchers" }));
 
   // --------------------------------------------------------------- controls
   const card = el("section", "card watch-card");
@@ -322,7 +324,8 @@ export function render(root, ctx) {
   function updateUi() {
     state.dirty = computeDirty();
     const resume = Boolean(state.status?.enabled) && (Number(state.status?.active) || 0) === 0;
-    const applyNeeded = state.dirty || resume;
+    const watching = Boolean(state.status?.enabled) && (Number(state.status?.active) || 0) > 0;
+    const applyNeeded = state.dirty || resume || watching;
     applyButton.disabled =
       !state.loaded ||
       state.saving ||

@@ -3,6 +3,7 @@
 // user confirms, and every filesystem string is rendered with textContent.
 
 import { confirmDialog } from "./dialog.js";
+import { exclusionSummary } from "./exclusions.js";
 import { icon } from "./icons.js";
 import { channel, invoke } from "./ipc.js";
 import { chip, el, emptyState, formatBytes, formatNumber, pathCell, screenHeader } from "./ui.js";
@@ -98,6 +99,7 @@ export function render(root, ctx) {
 
   sourceCard.append(sourceTop, metaRow);
   page.appendChild(sourceCard);
+  page.appendChild(exclusionSummary(ctx, { note: "Applied to the next scan" }));
 
   // -------------------------------------------------------------- plan card
   const planCard = el("section", "card org-plan");

@@ -20,6 +20,8 @@ Every change is previewed, moves are undoable, and deletions only ever go to the
 - Cross-volume moves: copy, BLAKE3-verify, then delete source. If the source
   cannot be deleted, the copy is removed and nothing changed.
 - Overwrite-if-newer sends the old destination to the Recycle Bin FIRST.
+- Excluded subfolders are pruned from Organize scans, Cleanup analysis and Watch
+  passes, and refused by Execute; manage them in Rules → Safety and settings.
 - Every operation is journaled (JSONL, flushed per op). Undo reverses a whole run
   of moves. Undo never overwrites: reoccupied source paths get a rename-back.
   Recycled items cannot be restored programmatically; undo lists them for manual
@@ -80,7 +82,7 @@ Quit) to return or exit.
   modified/created date bounds, source under). Saving compiles the rules first, so
   a bad regex, glob or protected destination is reported on the rule and never
   written. The safety settings card edits include hidden/system, protect system,
-  conflict policy and extra protected paths.
+  conflict policy and **Excluded subfolders** (Add folder / Remove).
 - **History** - newest-first table of runs with status, moves, bytes, recycled
   count and root. Undo opens a dry-run preview with the moves that will be
   reversed, a manual Recycle Bin restore list, and a warning if watch mode is
@@ -110,6 +112,27 @@ tmp = ""             # empty value: leave .tmp files alone
 
 User rules and overrides are never silently replaced by an upgrade. The File types
 screen shows the effective destination and the deciding layer for every extension.
+
+## Excluded subfolders (keep projects intact)
+
+Organize, Cleanup and Watch scan the selected folder recursively. If a project
+folder lives inside that tree, its files would be separated into the root's
+category folders. Keep it intact by adding the project folder to the shared
+**Excluded subfolders** list:
+
+1. Rules → Safety and settings → Excluded subfolders → Add folder.
+2. Pick the project folder. A parent folder excludes everything inside it.
+3. Save settings.
+
+The same list applies to all three operations and is re-checked at Execute. Each
+of Organize, Cleanup and Watch shows a summary line with the count and a Manage
+link that opens this editor. If Watch is running, press Apply after changing the
+list; watchers read the list when they start.
+
+The list is stored as `extra_protected` in `organizer.toml`. Adding a folder that
+is the selected scan root itself makes that scan refuse the root with the usual
+protected-path error. `exclude_globs` is separate: it matches file or folder
+**names** at any depth (for example `node_modules`), not full paths.
 
 ## Quick start (CLI)
 
@@ -164,8 +187,9 @@ organizer watch C:\Users\me\Downloads --debounce-secs 5    # Ctrl+C to stop
 - Writes inside the journal/data folder never retrigger a run.
 - Watch settings persist to `data/watch.toml`. The desktop Watch screen shows the
   saved folders and the applied state; Apply starts the watchers for the current
-  session. Closing the window while watching hides to the tray and keeps
-  organizing.
+  session, and re-applies them after a settings or exclusion change (watchers read
+  the list when they start). Closing the window while watching hides to the tray
+  and keeps organizing.
 - The desktop app shows a live event feed and the active folder count.
 
 ## Scheduled runs (Task Scheduler)
@@ -193,7 +217,7 @@ conflict = "rename"            # skip | rename | overwrite_if_newer
 protect_system = true
 include_hidden = false
 include_system = false
-extra_protected = ["C:\\Users\\me\\Important"]
+extra_protected = ["C:\\Users\\me\\Important"]   # excluded subfolders (whole subtrees)
 exclude_globs = ["*.part", "~$*"]
 
 [cleanup]

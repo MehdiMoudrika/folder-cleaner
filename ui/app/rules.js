@@ -3,9 +3,10 @@
 // regex or destination is reported by the engine and never reaches disk.
 
 import { confirmDialog } from "./dialog.js";
+import { takeExclusionsFocus } from "./exclusions.js";
 import { icon } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { el, emptyState, formatNumber, screenHeader } from "./ui.js";
+import { el, emptyState, formatNumber, pathCell, screenHeader } from "./ui.js";
 
 const CONFLICTS = [
   ["rename", "Rename the incoming file"],
@@ -37,8 +38,8 @@ export function render(root, ctx) {
       extraProtected: [],
       excludeGlobs: [],
     },
-    extraText: "",
     loaded: false,
+    pickingExclusion: false,
     rulesDirty: false,
     settingsDirty: false,
     savingRules: false,
@@ -153,20 +154,28 @@ export function render(root, ctx) {
   conflictField.appendChild(conflictSelect);
   settingsGrid.append(includeHidden.row, includeSystem.row, protectSystem.row, conflictField);
 
-  const extraField = el("div", "field");
-  extraField.appendChild(el("label", "field__label", "Extra protected paths (one per line)"));
-  const extraPaths = el("textarea", "textarea");
-  extraPaths.rows = 4;
-  extraPaths.spellcheck = false;
-  extraPaths.placeholder = "C:\\Work\\Do not touch";
-  extraField.appendChild(extraPaths);
+  const exclusionsBlock = el("div", "field exclusions");
+  exclusionsBlock.id = "excluded-subfolders";
+  const exclusionsHead = el("div", "exclusions__head");
+  exclusionsHead.appendChild(el("span", "field__label", "Excluded subfolders"));
+  const addExclusionButton = el("button", "btn btn--ghost exclusions__add");
+  addExclusionButton.type = "button";
+  addExclusionButton.append(icon("plus", { size: 14 }), el("span", "", "Add folder"));
+  exclusionsHead.appendChild(addExclusionButton);
+  const exclusionsList = el("div", "exclusions__list");
+  const exclusionsHint = el(
+    "p",
+    "rules-note",
+    "Excluded folders are left untouched by Organize, Cleanup and Watch, including everything inside them. Execute refuses them too.",
+  );
+  exclusionsBlock.append(exclusionsHead, exclusionsList, exclusionsHint);
 
   const settingsNote = el(
     "p",
     "rules-note",
-    "Exclude globs and cleanup thresholds stay in organizer.toml. This screen edits rules and the safety settings above.",
+    "Exclude globs and cleanup thresholds stay in organizer.toml; exclude globs match file or folder names at any depth.",
   );
-  settingsBody.append(settingsGrid, extraField, settingsNote);
+  settingsBody.append(settingsGrid, exclusionsBlock, settingsNote);
   settingsCard.append(settingsHead, settingsBanner, settingsBody);
   page.appendChild(settingsCard);
 
@@ -203,13 +212,6 @@ export function render(root, ctx) {
       }
     }
     return out;
-  }
-
-  function parsePaths(text) {
-    return String(text ?? "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
   }
 
   function textOrNull(value) {
@@ -416,8 +418,73 @@ export function render(root, ctx) {
     includeSystem.input.checked = Boolean(state.settings.includeSystem);
     protectSystem.input.checked = Boolean(state.settings.protectSystem);
     conflictSelect.value = state.settings.conflict || "rename";
-    extraPaths.value = state.extraText;
+    renderExclusions();
     settingsBody.removeAttribute("inert");
+  }
+
+  function renderExclusions() {
+    exclusionsList.replaceChildren();
+    const folders = state.settings.extraProtected ?? [];
+    if (folders.length === 0) {
+      exclusionsList.appendChild(
+        el(
+          "p",
+          "exclusions__empty",
+          "No subfolders excluded. Add a project folder to keep it out of every scan.",
+        ),
+      );
+      return;
+    }
+
+    folders.forEach((folder, index) => {
+      const row = el("div", "exclusions__row");
+      row.appendChild(pathCell(folder));
+      const remove = el("button", "exclusions__remove");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Remove ${folder} from the excluded subfolders`);
+      remove.title = "Remove exclusion";
+      remove.appendChild(icon("trash", { size: 15 }));
+      remove.addEventListener("click", () => {
+        state.settings.extraProtected.splice(index, 1);
+        markSettingsDirty();
+        renderExclusions();
+      });
+      row.appendChild(remove);
+      exclusionsList.appendChild(row);
+    });
+  }
+
+  async function addExclusion() {
+    if (!state.loaded || state.pickingExclusion) return;
+    state.pickingExclusion = true;
+    updateDirtyUi();
+    try {
+      const folder = await invoke("pick_folder");
+      if (folder) {
+        const key = folder.replace(/[\\/]+$/, "").toLowerCase();
+        const already = state.settings.extraProtected.some(
+          (path) => path.replace(/[\\/]+$/, "").toLowerCase() === key,
+        );
+        if (already) {
+          ctx.toast("That folder is already excluded.", "warn");
+        } else {
+          state.settings.extraProtected.push(folder);
+          markSettingsDirty();
+          renderExclusions();
+        }
+      }
+    } catch (error) {
+      ctx.toast(`Could not open the folder picker: ${String(error)}`, "error");
+    } finally {
+      state.pickingExclusion = false;
+      updateDirtyUi();
+    }
+  }
+
+  function maybeFocusExclusions() {
+    if (!takeExclusionsFocus()) return;
+    exclusionsBlock.scrollIntoView({ block: "center" });
+    addExclusionButton.focus();
   }
 
   // ----------------------------------------------------------------- dirty UI
@@ -429,6 +496,13 @@ export function render(root, ctx) {
     saveRulesButton.textContent = state.savingRules ? "Saving rules..." : "Save rules";
     saveSettingsButton.disabled = !state.loaded || busy || !state.settingsDirty;
     saveSettingsButton.textContent = state.savingSettings ? "Saving settings..." : "Save settings";
+    settingsBody.toggleAttribute(
+      "inert",
+      !state.loaded || busy || state.pickingExclusion,
+    );
+    addExclusionButton.lastElementChild.textContent = state.pickingExclusion
+      ? "Choosing..."
+      : "Add folder";
     rulesStatus.hidden = !state.rulesDirty;
     settingsStatus.hidden = !state.settingsDirty;
   }
@@ -604,7 +678,7 @@ export function render(root, ctx) {
       includeHidden: state.settings.includeHidden,
       includeSystem: state.settings.includeSystem,
       protectSystem: state.settings.protectSystem,
-      extraProtected: parsePaths(state.extraText),
+      extraProtected: [...state.settings.extraProtected],
       excludeGlobs: [...(state.config.settings.excludeGlobs ?? [])],
     };
     state.savingSettings = true;
@@ -622,7 +696,6 @@ export function render(root, ctx) {
       });
       state.config.settings = settings;
       state.settings = { ...settings, extraProtected: [...settings.extraProtected] };
-      state.extraText = settings.extraProtected.join("\n");
       state.settingsDirty = false;
       populateSettings();
       updateDirtyUi();
@@ -676,11 +749,11 @@ export function render(root, ctx) {
         extraProtected: [...(config.settings?.extraProtected ?? [])],
         excludeGlobs: [...(config.settings?.excludeGlobs ?? [])],
       };
-      state.extraText = state.settings.extraProtected.join("\n");
       state.loaded = true;
       populateSettings();
       renderRules();
       updateDirtyUi();
+      maybeFocusExclusions();
     } catch (error) {
       state.loaded = false;
       rulesList.replaceChildren(
@@ -704,10 +777,7 @@ export function render(root, ctx) {
     state.settings.conflict = conflictSelect.value;
     markSettingsDirty();
   });
-  extraPaths.addEventListener("input", () => {
-    state.extraText = extraPaths.value;
-    markSettingsDirty();
-  });
+  addExclusionButton.addEventListener("click", () => void addExclusion());
 
   void load();
 }
