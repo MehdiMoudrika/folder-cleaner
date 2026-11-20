@@ -72,6 +72,10 @@ const ICONS = {
   ],
   up: [["path", { d: "M6 14l6-6 6 6" }]],
   down: [["path", { d: "M6 10l6 6 6-6" }]],
+  undo: [
+    ["path", { d: "M9 14 4 9l5-5" }],
+    ["path", { d: "M4 9h9a6 6 0 0 1 0 12h-3" }],
+  ],
   plus: [
     ["path", { d: "M12 5v14" }],
     ["path", { d: "M5 12h14" }],
