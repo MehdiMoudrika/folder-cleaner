@@ -33,7 +33,9 @@ export function emptyState({ title, body, actionLabel, onAction }) {
 }
 
 export function chip(label, kind = "neutral") {
-  return el("span", `chip chip--${kind}`, label);
+  const node = el("span", `chip chip--${kind}`);
+  node.appendChild(el("span", "chip__text", label));
+  return node;
 }
 
 export function formatNumber(value) {

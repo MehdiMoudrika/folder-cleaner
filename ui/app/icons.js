@@ -60,6 +60,10 @@ const ICONS = {
     ["path", { d: "M12 4l9 16H3l9-16Z" }],
     ["path", { d: "M12 10v4M12 17.2v.3" }],
   ],
+  close: [
+    ["path", { d: "M6 6l12 12" }],
+    ["path", { d: "M18 6 6 18" }],
+  ],
   check: [["path", { d: "M4 12.5l5 5L20 6.5" }]],
   arrow: [["path", { d: "M5 12h14M13 6l6 6-6 6" }]],
 };

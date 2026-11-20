@@ -650,6 +650,16 @@ body.maximized .shell {
   background: var(--accent-primary-strong);
 }
 
+.btn--danger {
+  background: var(--danger);
+  color: var(--text-inverse);
+  box-shadow: 0 8px 18px -8px rgba(239, 68, 68, 0.6);
+}
+
+.btn--danger:hover {
+  background: #dc2626;
+}
+
 .btn--ghost {
   background: var(--bg-subtle);
   color: var(--text-secondary);
@@ -673,12 +683,20 @@ body.maximized .shell {
 .chip {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   height: 22px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -705,6 +723,104 @@ body.maximized .shell {
 .chip--blue {
   background: var(--pastel-blue);
   color: #1d4ed8;
+}
+
+/* ---------------------------------------------------------------- checkbox */
+
+input[type="checkbox"] {
+  accent-color: var(--accent-primary);
+}
+
+/* ------------------------------------------------------------------ modal */
+
+.modal {
+  width: min(480px, calc(100vw - 64px));
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.modal::backdrop {
+  background: rgba(15, 23, 42, 0.32);
+}
+
+.modal__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-canvas);
+  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.4);
+}
+
+.modal[open] .modal__panel {
+  animation: modal-in 0.16s ease;
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.modal__title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.modal__message {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.modal__details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.modal__detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 11.5px;
+}
+
+.modal__detail-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.modal__detail-value {
+  color: var(--text-primary);
+  font-weight: 700;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 /* ------------------------------------------------------------------ toasts */
