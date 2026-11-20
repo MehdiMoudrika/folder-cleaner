@@ -51,6 +51,7 @@ function decorated(categories, term) {
 export function render(root, ctx) {
   const token = ++generation;
   const state = { days: 7, data: null, term: "" };
+  let loadSeq = 0;
 
   root.appendChild(
     screenHeader(
@@ -84,14 +85,15 @@ export function render(root, ctx) {
   // ---------------------------------------------------------------- loading
   async function load() {
     const mine = token;
+    const seq = ++loadSeq;
     body.dataset.loading = "true";
     try {
       const data = await invoke("analytics", { days: state.days });
-      if (mine !== generation) return;
+      if (mine !== generation || seq !== loadSeq) return;
       state.data = data;
       draw();
     } catch (error) {
-      if (mine !== generation) return;
+      if (mine !== generation || seq !== loadSeq) return;
       body.removeAttribute("data-loading");
       body.replaceChildren(
         emptyState({
@@ -241,7 +243,7 @@ export function render(root, ctx) {
       el(
         "span",
         "",
-        `sizes recorded since v0.4: ${clause}, so "Data moved" only counts files with a known size.`,
+        `newer journals record byte sizes: ${clause}, so "Data moved" only counts files with a known size.`,
       ),
     );
     return note;
@@ -476,6 +478,14 @@ export function render(root, ctx) {
     for (let i = 0; i < 4; i += 1) box.appendChild(el("span", "dash-skeleton__line"));
     return box;
   }
+
+  ctx.onLeave(() => {
+    generation += 1;
+    activeUnlisten?.();
+    activeUnlisten = null;
+    activeObserver?.disconnect();
+    activeObserver = null;
+  });
 
   draw();
   void load();

@@ -3,7 +3,7 @@
 
 import { invoke, listen } from "./ipc.js";
 import { icon } from "./icons.js";
-import { currentScreen, go, onNavigate } from "./router.js";
+import { currentScreen, go, onLeave, onNavigate } from "./router.js";
 import { toast } from "./toast.js";
 
 const NAV = [
@@ -201,6 +201,9 @@ export function renderShell(root) {
 
   function setSearchHandler(fn) {
     searchHandler = typeof fn === "function" ? fn : null;
+    // Rules and Watch have no searchable list: hide the field rather than
+    // leaving a control that silently does nothing.
+    search.hidden = searchHandler === null;
     if (searchHandler) searchHandler(searchTerm);
   }
 
@@ -245,7 +248,7 @@ export function renderShell(root) {
     bellPopover.appendChild(title);
 
     const problems = history
-      .filter((run) => run.undone || run.errors > 0 || run.status === "incomplete")
+      .filter((run) => run.damaged || run.undone || run.errors > 0 || run.status === "incomplete")
       .slice(0, 6);
 
     bellDot.hidden = problems.length === 0;
@@ -256,7 +259,13 @@ export function renderShell(root) {
     const list = el("ul", "popover__list");
     for (const run of problems) {
       const row = el("li", "popover__row");
-      const reason = run.undone ? "Undone" : run.errors > 0 ? `${run.errors} errors` : "Incomplete";
+      const reason = run.damaged
+        ? "Journal damaged"
+        : run.undone
+          ? "Undone"
+          : run.errors > 0
+            ? `${run.errors} errors`
+            : "Incomplete";
       row.append(el("span", "popover__row-main", run.runId), el("span", "popover__row-meta", reason));
       list.appendChild(row);
     }
@@ -276,7 +285,7 @@ export function renderShell(root) {
       history = runs;
       setStatus({
         machine: env.machine,
-        watching: Boolean(watch.enabled) || watch.active > 0,
+        watching: Number(watch.active) > 0,
         folders: watch.folders.length,
         lastRun: runs[0]?.started ?? null,
       });
@@ -329,6 +338,7 @@ export function renderShell(root) {
     searchInput.value = "";
     searchTerm = "";
     searchHandler = null;
+    search.hidden = true;
     setFilter(null);
     screen.scrollTop = 0;
   });
@@ -338,6 +348,7 @@ export function renderShell(root) {
     toast,
     setSearchHandler,
     setFilter,
+    onLeave,
     refreshStatus,
     currentScreen,
   };

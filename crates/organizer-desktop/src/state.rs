@@ -42,7 +42,7 @@ pub struct AppState {
     /// Held for the whole duration of a manual scan/execute/undo/watch pass so
     /// two operations can never interleave on the same tree.
     pub op_lock: Arc<Mutex<()>>,
-    pub cache: Mutex<HashMap<u32, CachedAnalytics>>,
+    pub cache: Mutex<HashMap<(u32, String), CachedAnalytics>>,
     pub watch: Mutex<WatchState>,
 }
 

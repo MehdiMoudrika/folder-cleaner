@@ -31,13 +31,21 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_and_focus(app),
             "stop" => {
-                let _ = commands::stop_watching_from_tray(app);
+                // Joining a watcher can wait for a whole organize pass; keep
+                // the tray/event loop responsive.
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let _ = commands::stop_watching_from_tray(&app);
+                });
             }
             "quit" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.watch().stop_all();
-                }
-                app.exit(0);
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.watch().stop_all();
+                    }
+                    app.exit(0);
+                });
             }
             _ => {}
         })

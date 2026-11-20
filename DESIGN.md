@@ -45,9 +45,9 @@
 - Long paths: longPathAware manifest + `\\?\` verbatim helper for paths > 240 chars.
 - Cross-volume move: rename -> on ERROR_NOT_SAME_DEVICE: copy to `.organizer-part` temp, blake3 verify both, rename temp into place, delete source. If source delete fails, remove the new copy and report error (state unchanged).
 - Overwrite-if-newer: existing destination goes to Recycle Bin FIRST (journaled), then move. Only when source mtime strictly newer.
-- Execute re-validates every plan action at run time (TOCTOU mitigation). Plan is a proposal, not a trust boundary.
+- Execute re-validates every plan action at run time (TOCTOU mitigation). The plan is not a trust boundary: preview/execute recompile the current rules, require sources and cleanup targets under the plan root, and require destinations to match what the matching rule renders.
 - Intra-plan destination collisions tracked with a claimed-paths set so dry-run preview matches real execution.
-- Watch mode: opt-in per folder, persisted in `data/watch.toml`; debounced; move-only by construction (no Delete actions can be produced); one journal per non-empty run; events under the data dir are ignored so journal writes cannot retrigger a run.
+- Watch mode: opt-in per folder, persisted in `data/watch.toml`; saved watch mode resumes on launch; debounced; move-only by construction (no Delete actions can be produced); one journal per non-empty run; events under the data dir are ignored so journal writes cannot retrigger a run.
 
 ## Architecture
 ```

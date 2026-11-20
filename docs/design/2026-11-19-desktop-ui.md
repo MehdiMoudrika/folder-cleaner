@@ -213,3 +213,32 @@ crashes. Missing WebView2 shows an install message.
 2. Shell: Tauri crate, window chrome, IPC wrapper, single instance, tray, capabilities.
 3. Screens: dashboard (charts), organize, cleanup, file types, rules, history, watch.
 4. Verification: Playwright pass, manual Windows checks, release build, docs, delete egui crate.
+
+## Review hardening (2026-11-20)
+
+- Config: a missing file still means defaults, but a read/parse failure is an
+  error surfaced to the caller. `config_save`/`rules_save` refuse to overwrite an
+  unreadable file, and both config and watch settings are written atomically
+  (same-directory temp file + rename).
+- Plans: preview/execute recompile the current rules and reject a client plan
+  whose move sources or delete targets fall outside its root, or whose
+  destination is not what the matching rule renders. This preserves configured
+  absolute destinations while closing the round-trip trust gap.
+- Undo: an undo with any failed reverse leaves the run retryable instead of
+  appending `undo_end`. Journals with unreadable lines are marked damaged in
+  History, undo is disabled/refused, and the bell lists the run.
+- Watch: watcher registration happens before the handle is returned, so failed
+  watchers are not counted active. Saved watch mode resumes on launch. If no
+  watcher starts, the mode is persisted off. Watch excludes the portable config
+  file as well as the data dir. Tray stop/quit join watchers off the event loop.
+- UI lifecycle: the router runs a per-screen teardown (listeners, analytics
+  observer, `.modal` dialogs) and focuses the new screen heading. Selection
+  changes invalidate the Organize preview, including an in-flight request.
+  Dashboard timeframe responses are sequence-guarded; the search field hides on
+  screens without a handler.
+- Correctness: recycled overwrite sizes are captured before the Recycle Bin
+  takes the file; cleanup prunes excluded subtrees; catalog overrides normalize
+  their keys; the analytics cache includes the current UTC date; run ids are
+  strictly `YYYYMMDD-HHMMSS[-N]`.
+- Accessibility: progress bars expose `role="progressbar"` with values, and the
+  remaining table headers carry `scope="col"`.

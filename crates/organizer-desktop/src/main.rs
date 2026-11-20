@@ -29,9 +29,26 @@ fn main() {
             tray::show_and_focus(app);
         }))
         .setup(|app| {
-            let watch_settings = commands::load_watch_settings();
+            let watch_settings = match commands::load_watch_settings() {
+                Ok(settings) => settings,
+                Err(error) => {
+                    // Not fatal: the app still works, but say why watch mode
+                    // did not resume instead of silently forgetting it.
+                    eprintln!("watch.toml could not be read: {error}");
+                    Default::default()
+                }
+            };
+            let resume_watch = watch_settings.enabled.then(|| watch_settings.clone());
             app.manage(AppState::new(watch_settings));
             tray::build(app.handle())?;
+
+            // Persisted watch mode resumes on launch; otherwise the sidebar and
+            // close-to-tray would claim a mode that has no watchers behind it.
+            if let Some(settings) = resume_watch {
+                if let Err(error) = commands::apply_watch(app.handle(), settings) {
+                    eprintln!("watch mode could not resume: {error}");
+                }
+            }
 
             if let Some(window) = app.get_webview_window("main") {
                 let handle = window.app_handle().clone();

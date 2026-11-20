@@ -328,8 +328,11 @@ export function sparkbars(host, { values = [], accent = "#0d9488", height = 46 }
   const svg = chartRoot(host, width, height, "Activity per day");
   if (values.length === 0) return;
 
-  const gap = 2;
-  const barWidth = Math.max(1.5, (width - gap * (values.length - 1)) / values.length);
+  const maxGap = 2;
+  const gap = values.length > 1
+    ? Math.max(0, Math.min(maxGap, (width - values.length * 0.75) / (values.length - 1)))
+    : 0;
+  const barWidth = Math.max(0.5, (width - gap * (values.length - 1)) / values.length);
   const max = Math.max(1, ...values.map((value) => Number(value) || 0));
 
   values.forEach((raw, index) => {

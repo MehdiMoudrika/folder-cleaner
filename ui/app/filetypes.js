@@ -208,7 +208,9 @@ export function render(root, ctx) {
       ["Destination", ""],
       ["Status", "catalog-table__status"],
     ]) {
-      headRow.appendChild(el("th", className, label));
+      const th = el("th", className, label);
+      th.scope = "col";
+      headRow.appendChild(th);
     }
     head.appendChild(headRow);
     table.appendChild(head);

@@ -135,6 +135,10 @@ export function render(root, ctx) {
   const progressSpinner = el("span", "spinner");
   const progressLabel = el("span", "progress-box__label", "Recycling");
   const progressBar = el("div", "progress");
+  progressBar.setAttribute("role", "progressbar");
+  progressBar.setAttribute("aria-label", "Recycling progress");
+  progressBar.setAttribute("aria-valuemin", "0");
+  progressBar.setAttribute("aria-valuemax", "100");
   const progressFill = el("span", "progress__fill");
   progressBar.appendChild(progressFill);
   const progressCount = el("span", "progress-box__count");
@@ -329,6 +333,7 @@ export function render(root, ctx) {
     const head = el("thead");
     const headRow = el("tr");
     const checkHead = el("th", "plan-table__check");
+    checkHead.scope = "col";
     const headerCheck = el("input", "plan-check");
     headerCheck.type = "checkbox";
     headerCheck.setAttribute("aria-label", "Select every suggestion");
@@ -347,7 +352,9 @@ export function render(root, ctx) {
       ["Why", ""],
       ["Size", "cleanup-table__size"],
     ]) {
-      headRow.appendChild(el("th", className, label));
+      const th = el("th", className, label);
+      th.scope = "col";
+      headRow.appendChild(th);
     }
     headRow.prepend(checkHead);
     head.appendChild(headRow);
@@ -510,6 +517,11 @@ export function render(root, ctx) {
     progressLabel.textContent = "Recycling";
     progressCount.textContent = total > 0 ? `${formatNumber(done)} / ${formatNumber(total)}` : "";
     progressBar.classList.toggle("progress--indeterminate", total === 0);
+    if (total > 0) {
+      progressBar.setAttribute("aria-valuenow", String(Math.min(100, Math.round((done / total) * 100))));
+    } else {
+      progressBar.removeAttribute("aria-valuenow");
+    }
     progressFill.style.width = total > 0 ? `${Math.min(100, Math.round((done / total) * 100))}%` : "";
   }
 

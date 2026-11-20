@@ -3,6 +3,7 @@ use crate::safety::{self, SafetyPolicy};
 use crate::scan::{ScanResult, ScannedFile};
 use crate::{Error, Result};
 use globset::{Glob, GlobSetBuilder};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -83,11 +84,38 @@ pub fn empty_folders(
 
     let mut out = Vec::new();
     let mut non_empty: HashSet<PathBuf> = HashSet::new();
+    // Paths pruned before traversal. RefCell because filter_entry borrows its
+    // closure for the whole walk.
+    let pruned: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
 
-    for entry in WalkDir::new(safety::long_path(root))
+    let walker = WalkDir::new(safety::long_path(root))
         .contents_first(true)
         .follow_links(false)
-    {
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            let p = dunce::simplified(e.path()).to_path_buf();
+            let attrs = e.metadata().map(|m| crate::scan::attributes(&m)).unwrap_or(0);
+            let name = e.file_name().to_string_lossy();
+            let disqualified = safety::is_reparse(attrs)
+                || safety::is_cloud(attrs)
+                || policy.is_protected(&p)
+                || (!policy.include_hidden && attrs & safety::FILE_ATTRIBUTE_HIDDEN != 0)
+                || (!policy.include_system && attrs & safety::FILE_ATTRIBUTE_SYSTEM != 0)
+                || excludes.is_match(name.as_ref())
+                || exclude_paths.iter().any(|x| p.starts_with(x));
+            if disqualified {
+                // Never descend, but mark it so its parents are not mistaken
+                // for empty just because the subtree was pruned.
+                pruned.borrow_mut().insert(p);
+                return false;
+            }
+            true
+        });
+
+    for entry in walker {
         let e = match entry {
             Ok(e) => e,
             Err(_) => continue,
@@ -128,7 +156,7 @@ pub fn empty_folders(
                     }
                     if cmd.is_dir() {
                         let cs = dunce::simplified(&child.path()).to_path_buf();
-                        if non_empty.contains(&cs) {
+                        if non_empty.contains(&cs) || pruned.borrow().contains(&cs) {
                             empty = false;
                             break;
                         }

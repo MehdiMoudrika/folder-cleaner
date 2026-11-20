@@ -586,6 +586,13 @@ body.maximized .shell {
   letter-spacing: -0.03em;
 }
 
+/* The router focuses the heading for keyboard/screen-reader context; it is not
+   an interactive control, so no focus ring. */
+.screen-header__title:focus,
+.screen-header__title:focus-visible {
+  outline: none;
+}
+
 .screen-header__subtitle {
   font-size: 13px;
   color: var(--text-muted);

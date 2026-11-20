@@ -62,7 +62,7 @@ Quit) to return or exit.
   items, deltas against the previous equal window, category arcs, daily spline,
   watch/recycling tiles and top-category rings. A period with no runs shows an
   honest empty state. "Data moved" only counts moves whose journal recorded a size;
-  older runs are flagged as "sizes recorded since v0.4". Timeframe 7/30/90 days.
+  older runs are flagged as predating byte logging. Timeframe 7/30/90 days.
 - **Organize** - pick a folder, choose the conflict policy (rename / skip /
   overwrite_if_newer), scan with progress, review the plan table (checkbox, action,
   source, destination, rule), untick anything you do not want, preview the
@@ -87,6 +87,8 @@ Quit) to return or exit.
   count and root. Undo opens a dry-run preview with the moves that will be
   reversed, a manual Recycle Bin restore list, and a warning if watch mode is
   active. Confirming refreshes the table and disables a second undo for that run.
+  A journal with unreadable lines is marked "Journal damaged" and its Undo is
+  disabled rather than attempting a partial restore.
 - **Watch** - enable watch mode, set a 1-60 s quiet period, add/remove folders and
   Apply. Shows the active watcher count, the applied settings, and a live feed of
   Started / Organized / Checked / Stopped / error events with timestamps, newest
@@ -186,10 +188,10 @@ organizer watch C:\Users\me\Downloads --debounce-secs 5    # Ctrl+C to stop
   non-empty run, so `organizer undo <RUN_ID>` works as usual.
 - Writes inside the journal/data folder never retrigger a run.
 - Watch settings persist to `data/watch.toml`. The desktop Watch screen shows the
-  saved folders and the applied state; Apply starts the watchers for the current
-  session, and re-applies them after a settings or exclusion change (watchers read
-  the list when they start). Closing the window while watching hides to the tray
-  and keeps organizing.
+  saved folders and the applied state; saved watch mode resumes when the app starts,
+  Apply starts the watchers for the current session, and re-applies them after a
+  settings or exclusion change (watchers read the list when they start). Closing the
+  window while watching hides to the tray and keeps organizing.
 - The desktop app shows a live event feed and the active folder count.
 
 ## Scheduled runs (Task Scheduler)
@@ -207,7 +209,9 @@ Config and journals live in `data/` next to the exe when writable (portable),
 else `%LOCALAPPDATA%\FolderOrganizer`. Override with `--config` / `--data-dir`.
 The desktop app uses the same portable-first data directory for config, journals
 and watch settings; dashboard analytics are computed from the journals and cached
-in memory.
+in memory. A config that exists but cannot be read or parsed is reported as an
+error and blocks saves; it is never silently replaced by defaults. Config writes
+are atomic (temp file + rename).
 
 ## Config (TOML)
 

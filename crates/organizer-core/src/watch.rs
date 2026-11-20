@@ -63,7 +63,11 @@ pub fn organize_once(root: &Path, cfg: &Config, data_dir: &Path) -> Result<(Stri
             root_c.display()
         )));
     }
-    let exclude_paths = vec![data_dir.to_path_buf()];
+    let mut exclude_paths = vec![data_dir.to_path_buf()];
+    let cfg_path = crate::config::locate_config();
+    if !exclude_paths.contains(&cfg_path) {
+        exclude_paths.push(cfg_path);
+    }
     let scanned = scan::scan(
         &root_c,
         &policy,
@@ -138,19 +142,17 @@ fn spawn_inner(
 ) -> Result<WatchHandle> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
+    let (etx, erx) = mpsc::channel();
+    // Create and register the OS watcher before returning the handle, so a
+    // failed watcher is an immediate error instead of a handle that counts as
+    // active while its thread has already exited.
+    let mut watcher = notify::recommended_watcher(etx)
+        .map_err(|e| Error::Other(format!("watcher init: {e}")))?;
+    watcher
+        .watch(&root, RecursiveMode::Recursive)
+        .map_err(|e| Error::Other(format!("watch {}: {e}", root.display())))?;
+
     let thread = std::thread::spawn(move || {
-        let (etx, erx) = mpsc::channel();
-        let mut watcher = match notify::recommended_watcher(etx) {
-            Ok(w) => w,
-            Err(e) => {
-                let _ = tx.send(WatchEvent::Error(format!("watcher init: {e}")));
-                return;
-            }
-        };
-        if let Err(e) = watcher.watch(&root, RecursiveMode::Recursive) {
-            let _ = tx.send(WatchEvent::Error(format!("watch {}: {e}", root.display())));
-            return;
-        }
         let _ = tx.send(WatchEvent::Started(root.clone()));
 
         let mut deadline: Option<Instant> = None;

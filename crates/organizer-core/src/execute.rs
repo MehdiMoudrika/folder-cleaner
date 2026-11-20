@@ -150,8 +150,38 @@ pub fn execute_with_progress(
     // empty-folder previews match what apply will actually do.
     let mut removed: HashSet<PathBuf> = HashSet::new();
     let total = plan.actions.len();
+    let root = safety::canonical_lossy(&plan.root);
 
     for (index, action) in plan.actions.iter().enumerate() {
+        // Execute is a trust boundary: a crafted plan must never reach outside
+        // its own root. Destinations may be absolute by design; sources and
+        // cleanup targets may not.
+        let source = match action {
+            Action::Move { src, .. } => Some(src),
+            Action::Delete { path, .. } => Some(path),
+            Action::Skip { .. } => None,
+        };
+        if let Some(path) = source {
+            if !safety::canonical_lossy(path).starts_with(&root) {
+                report.errors.push((
+                    path.clone(),
+                    "path is outside the scan root".to_string(),
+                ));
+                progress(index + 1, total);
+                continue;
+            }
+            if matches!(action, Action::Delete { .. })
+                && safety::canonical_lossy(path) == root
+            {
+                report.errors.push((
+                    path.clone(),
+                    "refusing to delete the scan root".to_string(),
+                ));
+                progress(index + 1, total);
+                continue;
+            }
+        }
+
         run_action(
             action,
             plan.conflict,
@@ -267,6 +297,12 @@ fn run_action(
             if dry_run {
                 final_dst
             } else {
+                // Capture the size before the Recycle Bin takes the file: the
+                // path is gone afterwards, so a later metadata call would
+                // journal a missing size forever.
+                let recycled_size = fs::symlink_metadata(&recycle_existing)
+                    .ok()
+                    .map(|m| m.len());
                 if let Err(e) = bin.send_to_bin(&recycle_existing) {
                     report.errors.push((
                         src.clone(),
@@ -275,9 +311,7 @@ fn run_action(
                     return Ok(());
                 }
                 let mut rec = OpRecord::recycle(&recycle_existing);
-                rec.size = fs::symlink_metadata(&recycle_existing)
-                    .ok()
-                    .map(|m| m.len());
+                rec.size = recycled_size;
                 journal.push(rec)?;
                 report.recycled.push(recycle_existing);
                 final_dst

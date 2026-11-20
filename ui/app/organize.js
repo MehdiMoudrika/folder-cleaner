@@ -29,6 +29,9 @@ export function render(root, ctx) {
     progress: null,
     error: "",
   };
+  // Bumped whenever the selection changes so a preview request from an older
+  // selection can never paint over the current one.
+  let previewSeq = 0;
 
   root.appendChild(
     screenHeader(
@@ -148,6 +151,10 @@ export function render(root, ctx) {
   const progressSpinner = el("span", "spinner");
   const progressLabel = el("span", "progress-box__label", "Organizing");
   const progressBar = el("div", "progress");
+  progressBar.setAttribute("role", "progressbar");
+  progressBar.setAttribute("aria-label", "Organizing progress");
+  progressBar.setAttribute("aria-valuemin", "0");
+  progressBar.setAttribute("aria-valuemax", "100");
   const progressFill = el("span", "progress__fill");
   progressBar.appendChild(progressFill);
   const progressCount = el("span", "progress-box__count");
@@ -575,6 +582,11 @@ export function render(root, ctx) {
     progressLabel.textContent = progress.phase === "preview" ? "Previewing" : "Organizing";
     progressCount.textContent = total > 0 ? `${formatNumber(done)} / ${formatNumber(total)}` : "";
     progressBar.classList.toggle("progress--indeterminate", total === 0);
+    if (total > 0) {
+      progressBar.setAttribute("aria-valuenow", String(Math.min(100, Math.round((done / total) * 100))));
+    } else {
+      progressBar.removeAttribute("aria-valuenow");
+    }
     progressFill.style.width = total > 0 ? `${Math.min(100, Math.round((done / total) * 100))}%` : "";
   }
 
@@ -595,6 +607,13 @@ export function render(root, ctx) {
   }
 
   function syncSelection() {
+    // Any selection change invalidates a preview built for the old selection,
+    // including one still in flight.
+    previewSeq += 1;
+    if (state.preview) {
+      state.preview = null;
+      renderDrawer();
+    }
     const header = planBody.querySelector("thead .plan-check");
     if (header) {
       const moves = moveIndices();
@@ -685,22 +704,31 @@ export function render(root, ctx) {
 
   async function openPreview() {
     if (!canRun()) return;
+    const seq = ++previewSeq;
     const actions = selectedActions();
     state.preview = null;
     state.busy = "preview";
     state.progress = { phase: "preview", done: 0, total: 0 };
     renderAll();
     try {
-      state.preview = await invoke("preview", { plan: buildPlan(actions) });
+      const preview = await invoke("preview", { plan: buildPlan(actions) });
+      if (seq !== previewSeq) return;
+      state.preview = preview;
       renderAll();
       drawer.scrollIntoView({ block: "nearest" });
       drawerTitle.focus();
     } catch (error) {
-      ctx.toast(`Preview failed: ${String(error)}`, "error");
+      if (seq === previewSeq) ctx.toast(`Preview failed: ${String(error)}`, "error");
     } finally {
-      state.busy = null;
-      state.progress = null;
-      renderAll();
+      if (seq === previewSeq) {
+        state.busy = null;
+        state.progress = null;
+        renderAll();
+      } else if (state.busy === "preview") {
+        state.busy = null;
+        state.progress = null;
+        renderFooter();
+      }
     }
   }
 

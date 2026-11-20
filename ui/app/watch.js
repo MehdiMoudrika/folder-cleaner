@@ -524,5 +524,11 @@ export function render(root, ctx) {
     }
   });
 
+  ctx.onLeave(() => {
+    generation += 1;
+    activeUnlisten?.();
+    activeUnlisten = null;
+  });
+
   void load();
 }

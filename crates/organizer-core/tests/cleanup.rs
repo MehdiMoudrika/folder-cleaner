@@ -284,6 +284,33 @@ fn empty_folders_exported_deepest_first() {
 }
 
 #[test]
+fn excluded_empty_subtree_is_pruned_from_empty_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let project = root.join("project");
+    std::fs::create_dir_all(project.join("node_modules").join("pkg")).unwrap();
+
+    let pol = policy();
+    let scanned = scan::scan(root, &pol, &[], &[]).unwrap();
+    let report = cleanup::suggest(
+        root,
+        &pol,
+        &small_settings(),
+        &scanned,
+        &[],
+        &[project.clone()],
+    )
+    .unwrap();
+    let empties: Vec<&cleanup::Suggestion> = of_kind(&report, SuggestionKind::EmptyFolder);
+    assert!(
+        !empties
+            .iter()
+            .any(|s| s.path.starts_with(&project) || s.path == root),
+        "excluded subtrees and their ancestors must not be offered as empty"
+    );
+}
+
+#[test]
 fn savings_equal_sum_of_suggested_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

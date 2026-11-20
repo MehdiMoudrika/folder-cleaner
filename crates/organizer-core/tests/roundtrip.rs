@@ -120,6 +120,32 @@ fn undo_lists_manual_recycle_restore() {
 }
 
 #[test]
+fn undo_partial_failure_is_not_marked_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("sub").join("a.txt");
+    write(&src, "a");
+    let (p, policy) = build_plan(root);
+    let mut j = Journal::create(&root.join("runs"), "rt-partial", root).unwrap();
+    execute::execute(&p, &policy, &FakeBin::new(root.join("bin")), &mut j, false).unwrap();
+
+    // Make the original parent untraversable: a file where the folder was.
+    std::fs::remove_dir_all(root.join("sub")).unwrap();
+    write(&root.join("sub"), "blocker");
+
+    let report = undo::undo(&j.path, &policy, false).unwrap();
+    assert!(
+        !report.errors.is_empty(),
+        "creating the restore folder must fail"
+    );
+    let records = organizer_core::journal::read_records(&j.path).unwrap();
+    assert!(
+        !records.iter().any(|r| r.op == "undo_end"),
+        "a failed undo must not be marked complete"
+    );
+}
+
+#[test]
 fn undo_rename_back_when_source_reoccupied() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

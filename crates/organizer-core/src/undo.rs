@@ -109,7 +109,12 @@ pub fn undo(journal_path: &Path, policy: &SafetyPolicy, dry_run: bool) -> Result
         }
     }
     if let Some(j) = &mut journal {
-        j.push(OpRecord::new("undo_end", "done"))?;
+        // A partially failed undo must stay retryable: History and analytics
+        // treat undo_end as the run being fully reversed, so only close the
+        // undo when every reverse attempt succeeded.
+        if report.errors.is_empty() {
+            j.push(OpRecord::new("undo_end", "done"))?;
+        }
     }
     Ok(report)
 }

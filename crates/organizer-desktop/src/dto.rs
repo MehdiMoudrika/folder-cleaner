@@ -262,6 +262,9 @@ pub struct RunInfo {
     pub recycled: u64,
     pub bytes: u64,
     pub undone: bool,
+    /// True when this journal contains at least one unparseable line. History
+    /// marks the run as damaged and does not offer Undo.
+    pub damaged: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -497,12 +500,22 @@ impl CatalogDto {
             }
         }
 
+        // The engine trims, drops a leading dot and lowercases override keys;
+        // mirror that here so "SRT" / ".SRT" do not disagree with the label.
+        let mut overrides: BTreeMap<String, String> = BTreeMap::new();
+        for (ext, dest) in &cfg.filetypes {
+            let key = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+            if !key.is_empty() {
+                overrides.insert(key, dest.clone());
+            }
+        }
+
         let mut entries = Vec::new();
         for category in &catalog.categories {
             for ext in &category.extensions {
                 let (source, destination) = if let Some((dest, _)) = claimed.get(ext) {
                     ("user".to_string(), dest.clone())
-                } else if let Some(dest) = cfg.filetypes.get(ext) {
+                } else if let Some(dest) = overrides.get(ext) {
                     if dest.trim().is_empty() {
                         ("disabled".to_string(), String::new())
                     } else {

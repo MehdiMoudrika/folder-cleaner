@@ -500,6 +500,7 @@ export function render(root, ctx) {
       "inert",
       !state.loaded || busy || state.pickingExclusion,
     );
+    rulesList.toggleAttribute("inert", !state.loaded || busy);
     addExclusionButton.lastElementChild.textContent = state.pickingExclusion
       ? "Choosing..."
       : "Add folder";

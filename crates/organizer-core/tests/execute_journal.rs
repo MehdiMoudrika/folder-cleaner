@@ -190,7 +190,15 @@ fn execute_overwrite_recycles_old_destination() {
         "old content"
     );
     let records = journal::read_records(&j.path).unwrap();
-    assert!(records.iter().any(|r| r.op == "recycle" && r.status == "done"));
+    let recycle = records
+        .iter()
+        .find(|r| r.op == "recycle" && r.status == "done")
+        .expect("recycle record");
+    assert_eq!(
+        recycle.size,
+        Some("old content".len() as u64),
+        "the recycled destination size must be journaled before the bin takes the file"
+    );
 }
 
 #[test]
@@ -205,6 +213,69 @@ fn execute_missing_source_skips() {
     let report = execute::execute(&p, &policy(), &FakeBin::new(root.join("bin")), &mut j, false).unwrap();
     assert_eq!(report.moves.len(), 0);
     assert_eq!(report.skipped.len(), 1);
+}
+
+#[test]
+fn execute_refuses_move_source_outside_root() {
+    let root_dir = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let root = root_dir.path();
+    let outside = outside_dir.path().join("outside.txt");
+    write(&outside, "outside");
+    let p = plan_with(
+        root,
+        vec![mv(outside.clone(), root.join("Dest").join("outside.txt"))],
+    );
+    let mut j = Journal::create(&root.join("runs"), "run-out-move", root).unwrap();
+    let report = execute::execute(&p, &policy(), &FakeBin::new(root.join("bin")), &mut j, false).unwrap();
+    assert_eq!(report.moves.len(), 0);
+    assert!(!report.errors.is_empty(), "out-of-root move must be refused");
+    assert!(outside.exists(), "outside source must be untouched");
+}
+
+#[test]
+fn execute_refuses_delete_outside_root() {
+    let root_dir = tempfile::tempdir().unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let root = root_dir.path();
+    let outside = outside_dir.path().join("outside.txt");
+    write(&outside, "outside");
+    let p = plan_with(
+        root,
+        vec![Action::Delete {
+            path: outside.clone(),
+            reason: "test".into(),
+            kind: "test".into(),
+        }],
+    );
+    let bin = FakeBin::new(root.join("bin"));
+    let mut j = Journal::create(&root.join("runs"), "run-out-delete", root).unwrap();
+    let report = execute::execute(&p, &policy(), &bin, &mut j, false).unwrap();
+    assert_eq!(report.recycled.len(), 0);
+    assert!(!report.errors.is_empty(), "out-of-root delete must be refused");
+    assert!(outside.exists(), "outside file must be untouched");
+    assert!(bin.names().is_empty());
+}
+
+#[test]
+fn execute_refuses_to_delete_scan_root() {
+    let root_dir = tempfile::tempdir().unwrap();
+    let root = root_dir.path();
+    let p = plan_with(
+        root,
+        vec![Action::Delete {
+            path: root.to_path_buf(),
+            reason: "test".into(),
+            kind: "test".into(),
+        }],
+    );
+    let bin = FakeBin::new(root.join("bin"));
+    let mut j = Journal::create(&root.join("runs"), "run-root-delete", root).unwrap();
+    let report = execute::execute(&p, &policy(), &bin, &mut j, false).unwrap();
+    assert_eq!(report.recycled.len(), 0);
+    assert!(!report.errors.is_empty(), "the scan root must never be deleted");
+    assert!(root.exists());
+    assert!(bin.names().is_empty());
 }
 
 #[test]

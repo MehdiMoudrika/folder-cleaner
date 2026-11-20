@@ -13,6 +13,7 @@ let generation = 0;
 let activeUnlisten = null;
 
 function statusMeta(run) {
+  if (run.damaged) return ["Journal damaged", "coral"];
   if (run.undone) return ["Undone", "neutral"];
   if (Number(run.errors) > 0 || String(run.status ?? "").includes("error")) {
     return [`Errors (${formatNumber(run.errors)})`, "coral"];
@@ -78,6 +79,8 @@ export function render(root, ctx) {
   const progressSpinner = el("span", "spinner");
   const progressLabel = el("span", "progress-box__label", "Undoing");
   const progressBar = el("div", "progress progress--indeterminate");
+  progressBar.setAttribute("role", "progressbar");
+  progressBar.setAttribute("aria-label", "Undoing run");
   progressBar.appendChild(el("span", "progress__fill"));
   progressBox.append(progressSpinner, progressLabel, progressBar);
   const refresh = el("button", "btn btn--ghost", "Refresh");
@@ -112,7 +115,7 @@ export function render(root, ctx) {
   }
 
   function canUndo(run) {
-    return !run.undone && (Number(run.moves) > 0 || Number(run.recycled) > 0);
+    return !run.undone && !run.damaged && (Number(run.moves) > 0 || Number(run.recycled) > 0);
   }
 
   // -------------------------------------------------------------- rendering
@@ -181,7 +184,9 @@ export function render(root, ctx) {
       ["Root", ""],
       ["Action", "history-table__action"],
     ]) {
-      headRow.appendChild(el("th", className, label));
+      const th = el("th", className, label);
+      th.scope = "col";
+      headRow.appendChild(th);
     }
     thead.appendChild(headRow);
     table.appendChild(thead);
@@ -251,7 +256,11 @@ export function render(root, ctx) {
       const actionCell = el("td", "history-table__action");
       const undo = el("button", "btn btn--ghost history-undo");
       undo.type = "button";
-      if (run.undone) {
+      if (run.damaged) {
+        undo.append(el("span", "", "Journal damaged"));
+        undo.disabled = true;
+        undo.title = "Some journal lines are unreadable; undo is disabled to avoid a partial restore.";
+      } else if (run.undone) {
         undo.append(el("span", "", "Undone"));
         undo.disabled = true;
       } else if (state.undoing === run.runId) {
@@ -323,7 +332,7 @@ export function render(root, ctx) {
     const manual = preview.manualRestore ?? [];
     const skipped = preview.skipped ?? [];
     const errors = preview.errors ?? [];
-    const watching = Boolean(watch?.enabled) || Number(watch?.active) > 0;
+    const watching = Number(watch?.active) > 0;
     const canConfirm = reversed.length > 0 || manual.length > 0;
 
     const dialog = el("dialog", "modal modal--wide");
@@ -489,12 +498,15 @@ export function render(root, ctx) {
         invoke("undo_preview", { runId: run.runId }),
         invoke("watch_status"),
       ]);
+      if (token !== generation) return;
       showPreviewDialog(run, preview, watch);
     } catch (error) {
-      ctx.toast(`Could not preview the undo: ${String(error)}`, "error");
+      if (token === generation) {
+        ctx.toast(`Could not preview the undo: ${String(error)}`, "error");
+      }
     } finally {
       state.loadingPreview = null;
-      renderAll();
+      if (token === generation) renderAll();
     }
   }
 
@@ -586,6 +598,12 @@ export function render(root, ctx) {
       else activeUnlisten = unlisten;
     })
     .catch(() => {});
+
+  ctx.onLeave(() => {
+    generation += 1;
+    activeUnlisten?.();
+    activeUnlisten = null;
+  });
 
   void load();
 }

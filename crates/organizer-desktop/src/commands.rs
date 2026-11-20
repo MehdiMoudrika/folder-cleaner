@@ -19,6 +19,7 @@ use organizer_core::watch::{self, WatchEvent, WatchSettings};
 use organizer_core::{plan, rules, scan, undo};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -28,8 +29,23 @@ fn to_err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn load_config() -> Config {
-    Config::load(&config::locate_config()).unwrap_or_default()
+/// Missing config is the documented default; a read or parse failure is not.
+/// Falling back to defaults would silently drop exclusions and other safety
+/// settings, so callers must surface the error instead.
+fn load_config_at(path: &Path) -> Result<Config, String> {
+    match Config::load(path) {
+        Ok(config) => Ok(config),
+        Err(organizer_core::Error::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(Config::default())
+        }
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+fn load_config() -> Result<Config, String> {
+    load_config_at(&config_path())
 }
 
 fn data_dir() -> PathBuf {
@@ -77,8 +93,8 @@ impl<'a> Throttled<'a> {
 // ------------------------------------------------------------------ catalog
 
 #[tauri::command]
-pub async fn catalog() -> CatalogDto {
-    CatalogDto::new(Catalog::builtin(), &load_config())
+pub async fn catalog() -> Result<CatalogDto, String> {
+    Ok(CatalogDto::new(Catalog::builtin(), &load_config()?))
 }
 
 // ---------------------------------------------------------------- analytics
@@ -102,10 +118,13 @@ pub async fn analytics(state: State<'_, AppState>, days: u32) -> Result<Analytic
     let days = days.clamp(1, 365);
     let dir = data_dir();
     let signature = journal_signature(&dir.join("runs"));
+    // Analytics windows are relative to the current UTC date; include it so a
+    // long-running app does not serve yesterday's window past midnight.
+    let day = chrono::Utc::now().date_naive().to_string();
 
     {
         let cache = state.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = cache.get(&days) {
+        if let Some(hit) = cache.get(&(days, day.clone())) {
             if hit.signature == signature {
                 return Ok(hit.value.clone());
             }
@@ -121,14 +140,17 @@ pub async fn analytics(state: State<'_, AppState>, days: u32) -> Result<Analytic
     {
         let mut cache = state.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(
-            days,
+            (days, day),
             CachedAnalytics {
                 signature: sig_for_cache,
                 value: value.clone(),
             },
         );
         // Keep the three ranges the dashboard offers, nothing else.
-        cache.retain(|key, _| matches!(key, 7 | 30 | 90) || *key == days);
+        let today = chrono::Utc::now().date_naive().to_string();
+        cache.retain(|(key, when), _| {
+            when == &today && (matches!(key, 7 | 30 | 90) || *key == days)
+        });
     }
     Ok(value)
 }
@@ -145,7 +167,7 @@ pub async fn scan_plan(
         // of inventing a percentage.
         emit_progress(&on_progress, "scan", 0, 0);
 
-        let cfg = load_config();
+        let cfg = load_config()?;
         let policy = SafetyPolicy::from_settings(&cfg.settings);
         let compiled = rules::compile(&cfg, &policy).map_err(to_err)?;
         let root = organizer_core::safety::canonical_lossy(Path::new(&root));
@@ -175,14 +197,90 @@ pub async fn scan_plan(
     .map_err(to_err)?
 }
 
+// ---------------------------------------------------------------- plan guard
+
+/// Preview and execute are a trust boundary: the webview sends a plan back, so
+/// never trust its paths. Sources and cleanup targets must stay inside the
+/// scan root, and every move destination must be exactly what the current
+/// rules render for that file (which still allows configured absolute
+/// destinations). Metadata failures are left to execute, which reports the
+/// file as skipped.
+fn validate_plan(
+    core: &organizer_core::plan::Plan,
+    cfg: &Config,
+    policy: &SafetyPolicy,
+) -> Result<(), String> {
+    let compiled = rules::compile(cfg, policy).map_err(to_err)?;
+    let root = organizer_core::safety::canonical_lossy(&core.root);
+    if !root.is_dir() {
+        return Err(format!("{} is not an existing folder", root.display()));
+    }
+    for action in &core.actions {
+        match action {
+            organizer_core::plan::Action::Move { src, dst, .. } => {
+                let src_c = organizer_core::safety::canonical_lossy(src);
+                if !src_c.starts_with(&root) {
+                    return Err(format!("{} is outside the scan folder", src.display()));
+                }
+                let Ok(md) = std::fs::symlink_metadata(&src_c) else {
+                    continue;
+                };
+                if !md.is_file() {
+                    continue;
+                }
+                let file = organizer_core::scan::ScannedFile {
+                    path: src_c.clone(),
+                    size: md.len(),
+                    modified: md.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+                    created: md.created().ok(),
+                    accessed: md.accessed().ok(),
+                    attrs: 0,
+                };
+                let Some(rule) = compiled.first_match(&file) else {
+                    return Err(format!(
+                        "no current rule matches {}; rescan before executing",
+                        src.display()
+                    ));
+                };
+                let folder = rules::render_destination(&rule.destination, &file, &root);
+                let expected = file
+                    .path
+                    .file_name()
+                    .map(|name| folder.join(name))
+                    .unwrap_or_default();
+                if organizer_core::safety::canonical_lossy(dst)
+                    != organizer_core::safety::canonical_lossy(&expected)
+                {
+                    return Err(format!(
+                        "destination for {} does not match the current rules; rescan before executing",
+                        src.display()
+                    ));
+                }
+            }
+            organizer_core::plan::Action::Delete { path, .. } => {
+                let path_c = organizer_core::safety::canonical_lossy(path);
+                if !path_c.starts_with(&root) {
+                    return Err(format!("{} is outside the scan folder", path.display()));
+                }
+                if path_c == root {
+                    return Err("refusing to delete the scan folder itself".into());
+                }
+            }
+            organizer_core::plan::Action::Skip { .. } => {}
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- preview
 
 #[tauri::command]
 pub async fn preview(plan: PlanDto) -> Result<RunReportDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let cfg = load_config();
+        let cfg = load_config()?;
         let policy = SafetyPolicy::from_settings(&cfg.settings);
         let core = plan.into_core();
+        validate_plan(&core, &cfg, &policy)?;
         let mut journal = Journal::memory("preview");
         execute::execute(&core, &policy, &WindowsBin, &mut journal, true)
             .map(|report| RunReportDto::from_core(&report))
@@ -209,8 +307,9 @@ pub async fn execute(
 
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = op_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let cfg = load_config();
+        let cfg = load_config()?;
         let policy = SafetyPolicy::from_settings(&cfg.settings);
+        validate_plan(&core, &cfg, &policy)?;
         let dir = data_dir();
         let runs = dir.join("runs");
         let run_id = journal::new_run_id(&runs);
@@ -248,7 +347,7 @@ pub async fn suggest(
 ) -> Result<CleanupReportDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         emit_progress(&on_progress, "scan", 0, 0);
-        let cfg = load_config();
+        let cfg = load_config()?;
         let policy = SafetyPolicy::from_settings(&cfg.settings);
         let root = organizer_core::safety::canonical_lossy(Path::new(&root));
         if !root.is_dir() {
@@ -277,17 +376,34 @@ pub async fn suggest(
 // ----------------------------------------------------------------- history
 
 /// Tolerant journal read: one corrupt line must never hide a whole run.
-fn read_tolerant(path: &Path) -> Vec<OpRecord> {
+/// Returns whether any non-empty line failed to parse so History can surface a
+/// damaged journal instead of offering an undo it cannot perform.
+fn read_tolerant(path: &Path) -> (Vec<OpRecord>, bool) {
     let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str::<OpRecord>(line).ok())
-        .collect()
+    let mut records = Vec::new();
+    let mut damaged = false;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        match serde_json::from_str::<OpRecord>(line) {
+            Ok(record) => records.push(record),
+            Err(_) => damaged = true,
+        }
+    }
+    (records, damaged)
 }
 
-fn run_info(run_id: String, records: &[OpRecord]) -> Option<RunInfo> {
+fn reject_damaged(path: &Path) -> Result<(), String> {
+    let (_, damaged) = read_tolerant(path);
+    if damaged {
+        return Err(
+            "This journal has unreadable lines, so the run cannot be undone safely.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn run_info(run_id: String, records: &[OpRecord], damaged: bool) -> Option<RunInfo> {
     let start = records.iter().find(|r| r.op == "run_start")?;
     let undone_sources: HashSet<&PathBuf> = records
         .iter()
@@ -334,6 +450,7 @@ fn run_info(run_id: String, records: &[OpRecord]) -> Option<RunInfo> {
             .count() as u64,
         bytes,
         undone,
+        damaged,
     })
 }
 
@@ -355,7 +472,8 @@ pub async fn history() -> Result<Vec<RunInfo>, String> {
             .iter()
             .filter_map(|p| {
                 let run_id = p.file_stem()?.to_str()?.to_string();
-                run_info(run_id, &read_tolerant(p))
+                let (records, damaged) = read_tolerant(p);
+                run_info(run_id, &records, damaged)
             })
             .collect();
         // Newest first; run ids are timestamp-sortable.
@@ -373,11 +491,7 @@ pub async fn history() -> Result<Vec<RunInfo>, String> {
 // -------------------------------------------------------------------- undo
 
 fn journal_path(run_id: &str) -> Result<PathBuf, String> {
-    let valid = !run_id.is_empty()
-        && !run_id.contains('/')
-        && !run_id.contains('\\')
-        && !run_id.contains("..");
-    if !valid {
+    if !valid_run_id(run_id) {
         return Err("Invalid run id.".into());
     }
     let path = data_dir().join("runs").join(format!("{run_id}.jsonl"));
@@ -387,11 +501,36 @@ fn journal_path(run_id: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Run ids are generated as `YYYYMMDD-HHMMSS` with an optional `-N` suffix.
+/// Validate the exact shape so a webview cannot address files outside
+/// `data/runs` with drive-relative or traversal components.
+fn valid_run_id(id: &str) -> bool {
+    let mut parts = id.split('-');
+    let (Some(date), Some(time)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let suffix = parts.next();
+    if parts.next().is_some() {
+        return false;
+    }
+    let digits = |value: &str, len: usize| {
+        value.len() == len && value.chars().all(|c| c.is_ascii_digit())
+    };
+    if !digits(date, 8) || !digits(time, 6) {
+        return false;
+    }
+    match suffix {
+        None => true,
+        Some(extra) => !extra.is_empty() && extra.chars().all(|c| c.is_ascii_digit()),
+    }
+}
+
 #[tauri::command]
 pub async fn undo_preview(run_id: String) -> Result<UndoReportDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = journal_path(&run_id)?;
-        let cfg = load_config();
+        reject_damaged(&path)?;
+        let cfg = load_config()?;
         let policy = SafetyPolicy::from_settings(&cfg.settings);
         undo::undo(&path, &policy, true)
             .map(|r| UndoReportDto::from_core(&r))
@@ -412,7 +551,8 @@ pub async fn undo_apply(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let path = journal_path(&run_id)?;
         let _guard = op_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let cfg = load_config();
+        reject_damaged(&path)?;
+        let cfg = load_config()?;
         let policy = SafetyPolicy::from_settings(&cfg.settings);
         emit_progress(&on_progress, "undo", 0, 0);
         let report = undo::undo(&path, &policy, false).map_err(to_err)?;
@@ -430,6 +570,7 @@ pub async fn undo_apply(
 // ------------------------------------------------------------------ config
 
 fn write_config(cfg: &Config) -> Result<(), String> {
+    static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
     let policy = SafetyPolicy::from_settings(&cfg.settings);
     // Compile first: an invalid regex or protected destination must never be
     // written to disk.
@@ -438,27 +579,53 @@ fn write_config(cfg: &Config) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(to_err)?;
     }
-    std::fs::write(&path, cfg.to_toml().map_err(to_err)?).map_err(to_err)
+    // Atomic replacement: a crash or a concurrent reader must never see a
+    // half-written config. The temp file lives beside the target so rename is
+    // same-volume.
+    let body = cfg.to_toml().map_err(to_err)?;
+    let tmp = path.with_extension(format!(
+        "toml.tmp-{}-{}",
+        std::process::id(),
+        WRITE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, body).map_err(to_err)?;
+    if let Err(error) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(to_err(error));
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn config_load() -> Result<ConfigDto, String> {
-    tauri::async_runtime::spawn_blocking(|| Ok(ConfigDto::from_core(&load_config())))
-        .await
-        .map_err(to_err)?
+    tauri::async_runtime::spawn_blocking(|| {
+        let config = load_config()?;
+        Ok(ConfigDto::from_core(&config))
+    })
+    .await
+    .map_err(to_err)?
 }
 
 #[tauri::command]
-pub async fn config_save(config: ConfigDto) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || write_config(&config.into_core()))
-        .await
-        .map_err(to_err)?
-}
-
-#[tauri::command]
-pub async fn rules_save(rules: Vec<RuleDto>) -> Result<(), String> {
+pub async fn config_save(state: State<'_, AppState>, config: ConfigDto) -> Result<(), String> {
+    let op_lock = state.op_lock.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut cfg = load_config();
+        let _guard = op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        // Do not overwrite a config that cannot be parsed: the user must fix
+        // it (or delete it) instead of losing the current contents.
+        load_config()?;
+        write_config(&config.into_core())
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
+pub async fn rules_save(state: State<'_, AppState>, rules: Vec<RuleDto>) -> Result<(), String> {
+    let op_lock = state.op_lock.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cfg = load_config()?;
         cfg.rules = rules.into_iter().map(RuleDto::into_core).collect();
         write_config(&cfg)
     })
@@ -468,20 +635,36 @@ pub async fn rules_save(rules: Vec<RuleDto>) -> Result<(), String> {
 
 // ------------------------------------------------------------------- watch
 
-pub fn load_watch_settings() -> WatchSettings {
+pub fn load_watch_settings() -> Result<WatchSettings, String> {
     let path = data_dir().join("watch.toml");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| toml::from_str(&s).ok())
-        .unwrap_or_default()
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(WatchSettings::default())
+        }
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn persist_watch(settings: &WatchSettings) -> Result<(), String> {
+    static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
     let path = data_dir().join("watch.toml");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(to_err)?;
     }
-    std::fs::write(&path, toml::to_string_pretty(settings).map_err(to_err)?).map_err(to_err)
+    let body = toml::to_string_pretty(settings).map_err(to_err)?;
+    let tmp = path.with_extension(format!(
+        "toml.tmp-{}-{}",
+        std::process::id(),
+        WRITE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, body).map_err(to_err)?;
+    if let Err(error) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(to_err(error));
+    }
+    Ok(())
 }
 
 fn status_of(state: &AppState) -> WatchStatusDto {
@@ -519,6 +702,29 @@ pub fn apply_watch(app: &AppHandle, settings: WatchSettings) -> Result<WatchStat
     }
 
     let state = app.state::<AppState>();
+
+    // Load the config before touching the running watchers: a broken config
+    // must not silently restart them with defaults, and must not leave the
+    // persisted setting claiming a mode that could not start.
+    let cfg = if settings.enabled {
+        match load_config() {
+            Ok(cfg) => Some(cfg),
+            Err(error) => {
+                {
+                    let mut watch = state.watch();
+                    watch.settings.enabled = false;
+                }
+                let mut disabled = settings.clone();
+                disabled.enabled = false;
+                let _ = persist_watch(&disabled);
+                let _ = app.emit("watch://status", status_of(&state));
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+
     {
         let mut watch = state.watch();
         watch.stop_all();
@@ -527,11 +733,10 @@ pub fn apply_watch(app: &AppHandle, settings: WatchSettings) -> Result<WatchStat
     persist_watch(&settings)?;
     let _ = app.emit("watch://status", status_of(&state));
 
-    if !settings.enabled {
+    let Some(cfg) = cfg else {
         return Ok(status_of(&state));
-    }
+    };
 
-    let cfg = load_config();
     let dir = data_dir();
     let op_lock = state.op_lock.clone();
     let (tx, rx) = mpsc::channel::<WatchEvent>();
@@ -571,9 +776,15 @@ pub fn apply_watch(app: &AppHandle, settings: WatchSettings) -> Result<WatchStat
     });
 
     if active == 0 {
-        if let Some(error) = first_error {
-            return Err(error);
+        // No watcher started: do not leave the mode looking enabled.
+        {
+            let mut watch = state.watch();
+            watch.settings.enabled = false;
         }
+        let mut disabled = settings;
+        disabled.enabled = false;
+        let _ = persist_watch(&disabled);
+        return Err(first_error.unwrap_or_else(|| "No watchers could be started.".into()));
     }
     Ok(status_of(&state))
 }
@@ -690,4 +901,67 @@ pub async fn pick_folder(window: tauri::Window) -> Option<String> {
     .await
     .ok()
     .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_config_defaults_and_corrupt_config_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("organizer.toml");
+        let default = load_config_at(&path).expect("a missing config uses defaults");
+        assert!(!default.rules.is_empty());
+        std::fs::write(&path, "this is not = valid toml").unwrap();
+        assert!(
+            load_config_at(&path).is_err(),
+            "corrupt config must not fall back silently"
+        );
+    }
+
+    #[test]
+    fn run_ids_are_strictly_shaped() {
+        assert!(valid_run_id("20261120-111500"));
+        assert!(valid_run_id("20261120-111500-2"));
+        assert!(!valid_run_id("C:foo"));
+        assert!(!valid_run_id("2026-11-20"));
+        assert!(!valid_run_id("20261120-111500-"));
+        assert!(!valid_run_id("../20261120-111500"));
+        assert!(!valid_run_id("20261120-111500-abc"));
+    }
+
+    #[test]
+    fn plan_guard_rejects_paths_the_rules_did_not_produce() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        let cfg = Config::default();
+        let policy = SafetyPolicy::from_settings(&cfg.settings);
+
+        let escape_root = organizer_core::plan::Plan {
+            root: root.clone(),
+            created_utc: "test".into(),
+            conflict: organizer_core::config::ConflictPolicy::Rename,
+            actions: vec![organizer_core::plan::Action::Move {
+                src: std::env::temp_dir().join("outside.txt"),
+                dst: root.join("Code").join("outside.txt"),
+                rule: "Code".into(),
+            }],
+        };
+        assert!(validate_plan(&escape_root, &cfg, &policy).is_err());
+
+        let wrong_destination = organizer_core::plan::Plan {
+            root: root.clone(),
+            created_utc: "test".into(),
+            conflict: organizer_core::config::ConflictPolicy::Rename,
+            actions: vec![organizer_core::plan::Action::Move {
+                src: root.join("a.txt"),
+                dst: root.join("Elsewhere").join("a.txt"),
+                rule: "Code".into(),
+            }],
+        };
+        assert!(validate_plan(&wrong_destination, &cfg, &policy).is_err());
+    }
 }
