@@ -76,6 +76,7 @@ const ICONS = {
     ["path", { d: "M9 14 4 9l5-5" }],
     ["path", { d: "M4 9h9a6 6 0 0 1 0 12h-3" }],
   ],
+  stop: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 2 }]],
   plus: [
     ["path", { d: "M12 5v14" }],
     ["path", { d: "M5 12h14" }],
