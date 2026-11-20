@@ -1,25 +1,29 @@
 # Folder Organizer
 
-Safe, rule-based file organizer for Windows. Rust core library + CLI + desktop GUI (egui).
-Dry-run by default. Full undo of moves. Deletions only ever go to the Recycle Bin.
+Safe, rule-based file organizer for Windows. Rust engine + CLI + Tauri v2 desktop app.
+Every change is previewed, moves are undoable, and deletions only ever go to the Recycle Bin.
 
 ## Safety model (non-negotiables)
 
-- Nothing changes without `--apply`. Every run is previewed first.
+- Nothing changes on disk until you confirm: the desktop app previews a plan and puts
+  Execute behind a confirmation; the CLI needs `--apply`.
 - Protected paths are refused in scan, config validation, AND execute:
   Windows, Program Files (both), ProgramData, `%USERPROFILE%\AppData`
   (this includes `AppData\Local\Temp`), plus your `extra_protected` list.
 - Junctions/symlinks are never descended and never moved.
 - OneDrive/cloud placeholders are never opened (no mass hydration); they are
   reported as skipped.
-- Hidden/system files and reserved device names (CON, NUL, COM1...) are skipped.
+- Hidden/system files and reserved device names (CON, NUL, COM1...) are skipped by
+  default.
 - Locked/read-only files become reported errors/skips, never crashes.
 - Long paths (>260 chars) work via a longPathAware manifest + verbatim fallback.
 - Cross-volume moves: copy, BLAKE3-verify, then delete source. If the source
   cannot be deleted, the copy is removed and nothing changed.
 - Overwrite-if-newer sends the old destination to the Recycle Bin FIRST.
-- Every operation is journaled (JSONL, flushed per op). `undo` reverses a whole
-  run. Undo never overwrites: reoccupied source paths get a rename-back.
+- Every operation is journaled (JSONL, flushed per op). Undo reverses a whole run
+  of moves. Undo never overwrites: reoccupied source paths get a rename-back.
+  Recycled items cannot be restored programmatically; undo lists them for manual
+  restore from the bin.
 
 ## Build
 
@@ -27,13 +31,87 @@ Requires Rust (MSVC toolchain) and VS Build Tools with the C++ workload.
 
 ```powershell
 winget install Rustlang.Rustup     # or https://rustup.rs
-cargo build --release
-# portable exes:
-#   target\release\organizer.exe      (~4 MB) CLI
-#   target\release\organizer-gui.exe  (~8 MB) GUI, no WebView2 needed
+
+# Desktop app (Tauri v2). Frontend assets are embedded by cargo; no Node build step.
+cargo build --release -p organizer-desktop
+#   -> target\release\organizer-desktop.exe
+
+# CLI
+cargo build --release -p organizer-cli
+#   -> target\release\organizer.exe
 ```
 
-## Quick start
+The desktop app needs the Microsoft Edge WebView2 runtime. Windows 11 includes it;
+on Windows 10 install the Evergreen runtime from
+<https://go.microsoft.com/fwlink/p/?LinkId=2124703>. The app shows a clear dialog
+if the runtime is missing.
+
+`ui/` is plain HTML, CSS and JavaScript served from the embedded assets. The build
+works offline and there is no framework or bundler.
+
+## Desktop UI
+
+The app is a single portable exe with a frameless window, a light sidebar, seven
+screens, a tray icon and a single-instance guard. Closing the window while watch
+mode is active hides it to the tray; use the tray menu (Open / Stop Watching /
+Quit) to return or exit.
+
+- **Dashboard** - real journal analytics only: files moved, bytes, runs, recycled
+  items, deltas against the previous equal window, category arcs, daily spline,
+  watch/recycling tiles and top-category rings. A period with no runs shows an
+  honest empty state. "Data moved" only counts moves whose journal recorded a size;
+  older runs are flagged as "sizes recorded since v0.4". Timeframe 7/30/90 days.
+- **Organize** - pick a folder, choose the conflict policy (rename / skip /
+  overwrite_if_newer), scan with progress, review the plan table (checkbox, action,
+  source, destination, rule), untick anything you do not want, preview the
+  conflict-resolved result, then Execute behind a confirmation. The summary toast
+  and result panel point at History for undo.
+- **Cleanup** - analyze a folder, review duplicates, junk, empty folders, old
+  installers and large cold files with confidence chips (high/medium/low) and
+  reasons, select all / none / high, then Recycle selected. The confirmation says
+  "Recycle Bin only, never permanent". Notes from the analyzer are shown as a
+  banner; recycled items stay listed in History for manual restore.
+- **File types** - the built-in catalog (31 categories, 274 extensions) with a
+  category card grid and a searchable extension table. Badges show which layer
+  decides each destination: **Catalog**, **User rule**, **Override**, or
+  **Disabled** (left alone). Overrides live under `[filetypes]` in `organizer.toml`.
+- **Rules** - ordered rule cards with up/down controls; name, comma-separated
+  extensions, destination, and a collapsible condition grid (glob, regex, size,
+  modified/created date bounds, source under). Saving compiles the rules first, so
+  a bad regex, glob or protected destination is reported on the rule and never
+  written. The safety settings card edits include hidden/system, protect system,
+  conflict policy and extra protected paths.
+- **History** - newest-first table of runs with status, moves, bytes, recycled
+  count and root. Undo opens a dry-run preview with the moves that will be
+  reversed, a manual Recycle Bin restore list, and a warning if watch mode is
+  active. Confirming refreshes the table and disables a second undo for that run.
+- **Watch** - enable watch mode, set a 1-60 s quiet period, add/remove folders and
+  Apply. Shows the active watcher count, the applied settings, and a live feed of
+  Started / Organized / Checked / Stopped / error events with timestamps, newest
+  first (capped at 200 in the session). Stop Watching turns the watchers off.
+
+Every destructive confirmation focuses Cancel first. Filesystem strings are
+rendered as text, never markup. Toasts report success, warnings and errors.
+
+## Catalog and `[filetypes]` overrides
+
+The built-in catalog covers common extensions so upgrades add categories without
+touching your config. Resolution order is always:
+
+1. Your `[[rules]]` (first match wins, user rules always beat the catalog),
+2. `[filetypes]` per-extension overrides,
+3. the built-in catalog.
+
+```toml
+[filetypes]
+srt = "Subtitles"    # override the catalog destination
+tmp = ""             # empty value: leave .tmp files alone
+```
+
+User rules and overrides are never silently replaced by an upgrade. The File types
+screen shows the effective destination and the deciding layer for every extension.
+
+## Quick start (CLI)
 
 ```powershell
 organizer init                          # write default organizer.toml
@@ -46,7 +124,7 @@ organizer undo 20261119-184143 --apply
 organizer rules                         # show effective rules
 ```
 
-Cleanup suggestions (phase 2, suggest-only):
+Cleanup suggestions (suggest-only):
 
 ```powershell
 organizer suggest C:\Users\me\Downloads                 # all categories
@@ -74,19 +152,6 @@ organizer plan C:\Users\me\Downloads --out plan.toml
 organizer run C:\Users\me\Downloads --plan plan.toml --apply
 ```
 
-## GUI (phase 3)
-
-`organizer-gui.exe` is a single portable binary (egui; no WebView2, no runtime install).
-
-- Organize: pick a folder, Scan, untick anything you do not want, Preview (re-validates
-  and shows conflict-resolved destinations), then Execute... behind a confirm dialog.
-- Cleanup: Suggest, review kind/path/size/confidence/reason, select, Recycle selected...
-  (confirm dialog; Recycle Bin only, never permanent delete).
-- Rules: add/remove/reorder rules, edit conditions and settings. Save compiles the rule
-  set first, so a broken regex or glob is reported instead of written.
-- History: every run with status and move count; Undo... previews the reversal first.
-- Watch: opt-in auto-organize (below).
-
 ## Watch mode (opt-in)
 
 ```powershell
@@ -97,9 +162,11 @@ organizer watch C:\Users\me\Downloads --debounce-secs 5    # Ctrl+C to stop
 - Watch runs only ever MOVE files, apply the same safety policy, and journal every
   non-empty run, so `organizer undo <RUN_ID>` works as usual.
 - Writes inside the journal/data folder never retrigger a run.
-- In the GUI, watch settings persist to `data/watch.toml` and re-arm on next launch.
-  Closing the window while watching hides to the tray and keeps organizing; use the
-  tray menu (Open / Quit) to return or exit.
+- Watch settings persist to `data/watch.toml`. The desktop Watch screen shows the
+  saved folders and the applied state; Apply starts the watchers for the current
+  session. Closing the window while watching hides to the tray and keeps
+  organizing.
+- The desktop app shows a live event feed and the active folder count.
 
 ## Scheduled runs (Task Scheduler)
 
@@ -114,6 +181,9 @@ Creates a daily `FolderOrganizer\<folder>-<hash>` task running
 
 Config and journals live in `data/` next to the exe when writable (portable),
 else `%LOCALAPPDATA%\FolderOrganizer`. Override with `--config` / `--data-dir`.
+The desktop app uses the same portable-first data directory for config, journals
+and watch settings; dashboard analytics are computed from the journals and cached
+in memory.
 
 ## Config (TOML)
 
@@ -175,11 +245,13 @@ Do not point it at real data until the throwaway round-trip behaves as you
 expect. Note: a throwaway folder under `AppData\Local\Temp` will be refused by
 design (AppData is protected); use Documents or another non-protected location.
 
-Automated suite: `cargo test --workspace` (84 tests: rules engine, conflict
-handling, safety classification, junctions, long paths, journal, undo,
+Automated suite: `cargo test --workspace` covers the rules engine, conflict
+handling, safety classification, junctions, long paths, journals, undo,
 duplicates/hardlinks/locked files, junk, empty folders, stale heuristics,
-recycle-only deletes, watch debounce/coalescing/never-delete, schtasks argument
-building, GUI rule-draft round-trip).
+recycle-only deletes, watch debounce/coalescing/never-delete, and schtasks
+argument building. The desktop app is exercised over the WebView2 DevTools
+protocol in `scripts/cdp-*.mjs` (screens, IPC, tray, single instance, charts,
+10k-file plans, confirmations).
 
 ## Known limitations (deliberate)
 
@@ -191,17 +263,23 @@ building, GUI rule-draft round-trip).
   commonly disabled system-wide.
 - Watch mode reacts to filesystem events only; it does not catch writes made
   while the app is closed (use `schedule` for that).
-- Undoing a watch run while that folder is still watched will be re-organized
+- Undoing a watch run while that folder is still watched may be re-organized
   by the next event; the undo dialog warns about this.
-- Treemap, context-menu verb, rules import/export, installer: phase 4.
+- Treemap, context-menu verb, rules import/export, installer: later.
 - `source_under` matching is case-sensitive on path components.
+- Windows filenames cannot contain `<`, `>`, `"`, `|`, `?` or `*`; the UI still
+  renders any such names literally if a journal from another filesystem contains
+  them.
 
 ## Layout
 
 ```
-crates/organizer-core   engine: config, rules, scan, safety, plan, execute, journal, undo, cleanup, watch
-crates/organizer-cli    clap CLI (dry-run default), watch + schedule verbs
-crates/organizer-gui    egui desktop app (plan editor, cleanup, rules, history, watch, tray)
-DESIGN.md               confirmed design + decision log
-docs/plans/             implementation plans
+crates/organizer-core      engine: config, rules, scan, safety, plan, execute,
+                           journal, undo, cleanup, watch, analytics, catalog
+crates/organizer-cli       clap CLI (dry-run default), watch + schedule verbs
+crates/organizer-desktop   Tauri v2 shell, command layer, tray, single instance
+ui/                        vanilla HTML/CSS/JS: screens, charts, styles, fonts
+docs/design/               confirmed desktop UI brief
+docs/plans/                implementation plans
+DESIGN.md                  confirmed engine design + decision log
 ```

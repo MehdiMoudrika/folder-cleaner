@@ -1,7 +1,14 @@
 # Folder Organizer - Design (confirmed 2026-11-19)
 
+> **Status (2026-11-20):** Engine, CLI and desktop UI v2 are implemented. The desktop
+> UI is the Tauri v2 app in `crates/organizer-desktop` with the vanilla frontend in
+> `ui/`. The confirmed UI brief is [`docs/design/2026-11-19-desktop-ui.md`](docs/design/2026-11-19-desktop-ui.md)
+> and the plan is [`docs/plans/2026-11-19-desktop-ui.md`](docs/plans/2026-11-19-desktop-ui.md).
+> The earlier egui app is superseded and removed.
+
 ## Understanding summary
-- Windows file organizer + cleanup suggester. Rust core library, CLI MVP, egui GUI in phase 3.
+- Windows file organizer + cleanup suggester. Rust core library, CLI, and a Tauri v2
+  desktop UI (the earlier egui phase-3 app was superseded; the core stays UI-agnostic).
 - Single portable .exe. Dry-run by default everywhere. Deletions only to Recycle Bin, suggest-only cleanup.
 - Two-phase contract: scan -> editable Plan (TOML/JSON) -> execute with per-action re-validation.
 - Full undo of moves via append-only JSONL journal. Deletion undo = manual Recycle Bin restore list (no reliable programmatic bin-restore API).
@@ -16,7 +23,8 @@
 ## Decision log
 | Decision | Alternatives | Why |
 |---|---|---|
-| egui GUI (phase 3) | Tauri, Slint, CLI-only | One language, truly self-contained exe, table-centric utility UI, lowest maintenance |
+| egui GUI (phase 3) | Tauri, Slint, CLI-only | One language, truly self-contained exe, table-centric utility UI, lowest maintenance (superseded in 2026-11-19) |
+| Tauri v2 desktop UI (2026-11-19) | egui (phase 3), Slint | A confirmed visual brief, one portable exe with WebView2, file-type catalog and journal analytics; the engine stays UI-agnostic. The egui app is retired after parity. |
 | CLI-first MVP | GUI in MVP | Engine must be headless-testable; fastest safe deliverable |
 | JSONL journal per run | SQLite, single log | Append-only, crash-safe, trivial reverse replay |
 | Recycle Bin + manual restore list | App quarantine folder | Matches user requirement; bin restore has no reliable API |
@@ -43,15 +51,18 @@
 
 ## Architecture
 ```
-organizer-core (lib): config -> rules -> scan -> plan -> execute -> journal -> undo
+organizer-core (lib): config -> rules -> scan -> plan -> execute -> journal -> undo,
+                      plus cleanup, watch, analytics and the embedded catalog
 organizer-cli  (bin): clap wrapper, dry-run default, --apply to execute
-organizer-gui  (bin, phase 3): eframe/egui over the same core
+organizer-desktop (bin): Tauri v2 shell, command layer, tray, single instance
+ui/ (static): vanilla HTML/CSS/JS screens, charts, tokens and bundled fonts
 ```
 
 ## Phases
 1. MVP: config, rules (ext/glob/regex/size/date/source conditions, {year}/{month} tokens), scan+safety, plan/dry-run, execute (skip/rename/overwrite-if-newer), journal+undo, CLI, tests.
 2. Cleanup suggestions: duplicates (size -> partial hash -> blake3, rayon), junk, stale, old installers; trash integration for confirmed cleanups.
-3. egui GUI + tray/watch (notify, opt-in) + Task Scheduler verb. DONE: GUI tabs (organize plan editor with per-row selection and preview, cleanup suggestions with confidence/selection and recycle confirmation, rules editor validated by compiling, history with undo preview, watch settings + log), tray hide-on-close while watching, watch engine with debounce + data-dir retrigger guard, CLI `watch` and `schedule add/remove/list`.
+3. egui GUI + tray/watch (notify, opt-in) + Task Scheduler verb. (Historical; superseded by phase 5.) DONE: GUI tabs (organize plan editor with per-row selection and preview, cleanup suggestions with confidence/selection and recycle confirmation, rules editor validated by compiling, history with undo preview, watch settings + log), tray hide-on-close while watching, watch engine with debounce + data-dir retrigger guard, CLI `watch` and `schedule add/remove/list`.
 4. Polish: treemap, context-menu verb, rules import/export, optional installer.
-5. Desktop UI v2: Tauri v2 shell, file-type catalog, journal analytics dashboard. See
-   `docs/design/2026-11-19-desktop-ui.md` (confirmed).
+5. Desktop UI v2: Tauri v2 shell, file-type catalog, journal analytics dashboard.
+   DONE (2026-11-20). See `docs/design/2026-11-19-desktop-ui.md`; the egui app is
+   superseded and removed (2026-11-20).

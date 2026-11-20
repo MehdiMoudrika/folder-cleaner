@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/organizer-core", "crates/organizer-cli", "crates/organizer-gui", "crates/organizer-desktop"]
+members = ["crates/organizer-core", "crates/organizer-cli", "crates/organizer-desktop"]
 
 [workspace.package]
 version = "0.1.0"
