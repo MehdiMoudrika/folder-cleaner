@@ -5,7 +5,7 @@
 import { confirmDialog } from "./dialog.js";
 import { icon } from "./icons.js";
 import { channel, invoke } from "./ipc.js";
-import { chip, el, emptyState, formatBytes, formatNumber, screenHeader } from "./ui.js";
+import { chip, el, emptyState, formatBytes, formatNumber, pathCell, screenHeader } from "./ui.js";
 
 const CONFLICTS = [
   ["rename", "Rename the incoming file"],
@@ -176,18 +176,6 @@ export function render(root, ctx) {
       conflict: state.conflict,
       actions,
     };
-  }
-
-  function pathCell(value, muted = false) {
-    const text = String(value ?? "");
-    const cut = Math.max(text.lastIndexOf("\\"), text.lastIndexOf("/"));
-    const name = cut >= 0 ? text.slice(cut + 1) : text;
-    const dir = cut >= 0 ? text.slice(0, cut) : "";
-    const cell = el("span", `path${muted ? " path--muted" : ""}`);
-    cell.title = text;
-    cell.appendChild(el("span", "path__name", name || text));
-    if (dir) cell.appendChild(el("span", "path__dir", dir));
-    return cell;
   }
 
   function matches(action) {
@@ -382,7 +370,7 @@ export function render(root, ctx) {
       row.appendChild(badgeCell);
 
       const sourceCell = el("td");
-      sourceCell.appendChild(pathCell(action.src ?? action.path, !isMove));
+      sourceCell.appendChild(pathCell(action.src ?? action.path, { muted: !isMove }));
       row.appendChild(sourceCell);
 
       const targetCell = el("td");
@@ -504,7 +492,7 @@ export function render(root, ctx) {
     if (skipped.length > 0) {
       const rows = skipped.slice(0, MAX_PREVIEW_ROWS).map((entry) => {
         const row = el("li", "preview-note");
-        row.append(pathCell(entry.path, true), el("span", "preview-note__reason", entry.reason));
+        row.append(pathCell(entry.path, { muted: true }), el("span", "preview-note__reason", entry.reason));
         return row;
       });
       if (skipped.length > MAX_PREVIEW_ROWS) {
@@ -521,7 +509,7 @@ export function render(root, ctx) {
     if (errors.length > 0) {
       const rows = errors.slice(0, MAX_PREVIEW_ROWS).map((entry) => {
         const row = el("li", "preview-note preview-note--error");
-        row.append(pathCell(entry.path, true), el("span", "preview-note__reason", entry.reason));
+        row.append(pathCell(entry.path, { muted: true }), el("span", "preview-note__reason", entry.reason));
         return row;
       });
       drawerBody.appendChild(

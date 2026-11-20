@@ -54,3 +54,17 @@ export function formatBytes(bytes) {
   }
   return `${scaled.toFixed(scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2)} ${units[index]}`;
 }
+
+/// Two-line path label: file name on top, parent folder underneath. The full
+/// path stays in the title, so nothing on screen is the only copy.
+export function pathCell(value, { muted = false } = {}) {
+  const text = String(value ?? "");
+  const cut = Math.max(text.lastIndexOf("\\"), text.lastIndexOf("/"));
+  const name = cut >= 0 ? text.slice(cut + 1) : text;
+  const dir = cut >= 0 ? text.slice(0, cut) : "";
+  const cell = el("span", `path${muted ? " path--muted" : ""}`);
+  cell.title = text;
+  cell.appendChild(el("span", "path__name", name || text));
+  if (dir) cell.appendChild(el("span", "path__dir", dir));
+  return cell;
+}
