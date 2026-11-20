@@ -3,6 +3,7 @@
 // Recycle Bin. Nothing here is ever permanently erased.
 
 import { confirmDialog } from "./dialog.js";
+import { setActiveRoot } from "./active-roots.js";
 import { exclusionSummary } from "./exclusions.js";
 import { icon } from "./icons.js";
 import { channel, invoke } from "./ipc.js";
@@ -568,6 +569,7 @@ export function render(root, ctx) {
   }
 
   function resetReport() {
+    setActiveRoot("cleanup", "");
     state.report = null;
     state.root = "";
     state.selected = new Set();
@@ -589,6 +591,7 @@ export function render(root, ctx) {
 
     state.busy = "suggest";
     state.progress = { phase: "scan", done: 0, total: 0 };
+    setActiveRoot("cleanup", "");
     state.report = null;
     state.root = path.length > 3 ? path.replace(/[\\/]+$/, "") : path;
     state.selected = new Set();
@@ -608,6 +611,7 @@ export function render(root, ctx) {
         }),
       });
       state.report = report;
+      setActiveRoot("cleanup", state.root);
       if ((report.suggestions ?? []).length === 0) {
         ctx.toast("No cleanup suggestions in this folder.", "info");
       }
@@ -693,6 +697,7 @@ export function render(root, ctx) {
       state.report = null;
       state.selected = new Set();
       state.term = "";
+      setActiveRoot("cleanup", "");
 
       const errors = report.errors?.length ?? 0;
       const skipped = report.skipped?.length ?? 0;
@@ -726,6 +731,7 @@ export function render(root, ctx) {
   });
   pathInput.addEventListener("input", () => {
     if (state.report && pathInput.value.trim() !== state.root) {
+      setActiveRoot("cleanup", "");
       state.report = null;
       state.selected = new Set();
       state.term = "";

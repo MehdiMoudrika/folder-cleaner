@@ -67,7 +67,9 @@ export function render(root, ctx) {
   );
   banner.append(bannerIcon, bannerText);
   page.appendChild(banner);
-  page.appendChild(exclusionSummary(ctx, { note: "Apply reloads watchers" }));
+  page.appendChild(
+    exclusionSummary(ctx, { note: "Re-read before every watch pass" }),
+  );
 
   // --------------------------------------------------------------- controls
   const card = el("section", "card watch-card");

@@ -4,6 +4,9 @@
 
 import { confirmDialog } from "./dialog.js";
 import { takeExclusionsFocus } from "./exclusions.js";
+import { activeRoots } from "./active-roots.js";
+import { pickExcludedFolders } from "./exclusion-picker.js";
+import { mergeExcluded, pathKey } from "./exclusion-model.js";
 import { icon } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { el, emptyState, formatNumber, pathCell, screenHeader } from "./ui.js";
@@ -40,6 +43,7 @@ export function render(root, ctx) {
     },
     loaded: false,
     pickingExclusion: false,
+    missingExclusions: new Set(),
     rulesDirty: false,
     settingsDirty: false,
     savingRules: false,
@@ -158,10 +162,15 @@ export function render(root, ctx) {
   exclusionsBlock.id = "excluded-subfolders";
   const exclusionsHead = el("div", "exclusions__head");
   exclusionsHead.appendChild(el("span", "field__label", "Excluded subfolders"));
+  const exclusionsActions = el("div", "exclusions__actions");
+  const clearAllButton = el("button", "btn btn--ghost exclusions__clear", "Clear all");
+  clearAllButton.type = "button";
+  clearAllButton.hidden = true;
   const addExclusionButton = el("button", "btn btn--ghost exclusions__add");
   addExclusionButton.type = "button";
-  addExclusionButton.append(icon("plus", { size: 14 }), el("span", "", "Add folder"));
-  exclusionsHead.appendChild(addExclusionButton);
+  addExclusionButton.append(icon("plus", { size: 14 }), el("span", "", "Add folders"));
+  exclusionsActions.append(clearAllButton, addExclusionButton);
+  exclusionsHead.appendChild(exclusionsActions);
   const exclusionsList = el("div", "exclusions__list");
   const exclusionsHint = el(
     "p",
@@ -422,15 +431,28 @@ export function render(root, ctx) {
     settingsBody.removeAttribute("inert");
   }
 
+  const exclusionsHintBase =
+    "Excluded folders are left untouched by Organize, Cleanup and Watch, including everything inside them. Execute refuses them too.";
+
   function renderExclusions() {
     exclusionsList.replaceChildren();
     const folders = state.settings.extraProtected ?? [];
+    clearAllButton.hidden = folders.length === 0;
+    clearAllButton.disabled = !state.loaded || state.savingSettings || folders.length === 0;
+    const missing = folders.filter((folder) => state.missingExclusions.has(pathKey(folder)));
+    const missingText = missing.length === 1
+      ? "1 saved path no longer exists and protects nothing."
+      : `${formatNumber(missing.length)} saved paths no longer exist and protect nothing.`;
+    exclusionsHint.textContent = missing.length
+      ? `${exclusionsHintBase} ${missingText}`
+      : exclusionsHintBase;
+    exclusionsHint.classList.toggle("rules-note--warn", missing.length > 0);
     if (folders.length === 0) {
       exclusionsList.appendChild(
         el(
           "p",
           "exclusions__empty",
-          "No subfolders excluded. Add a project folder to keep it out of every scan.",
+          "No subfolders excluded. Use Add folders to tick several projects at once.",
         ),
       );
       return;
@@ -439,6 +461,11 @@ export function render(root, ctx) {
     folders.forEach((folder, index) => {
       const row = el("div", "exclusions__row");
       row.appendChild(pathCell(folder));
+      if (state.missingExclusions.has(pathKey(folder))) {
+        const badge = el("span", "exclusions__badge", "Missing");
+        badge.title = "This path no longer exists, so it cannot protect anything.";
+        row.appendChild(badge);
+      }
       const remove = el("button", "exclusions__remove");
       remove.type = "button";
       remove.setAttribute("aria-label", `Remove ${folder} from the excluded subfolders`);
@@ -454,31 +481,84 @@ export function render(root, ctx) {
     });
   }
 
+  async function refreshExclusionHealth() {
+    try {
+      const health = await invoke("exclusion_health");
+      state.missingExclusions = new Set((health?.missing ?? []).map(pathKey));
+    } catch {
+      state.missingExclusions = new Set();
+    }
+  }
+
   async function addExclusion() {
     if (!state.loaded || state.pickingExclusion) return;
     state.pickingExclusion = true;
     updateDirtyUi();
     try {
-      const folder = await invoke("pick_folder");
-      if (folder) {
-        const key = folder.replace(/[\\/]+$/, "").toLowerCase();
-        const already = state.settings.extraProtected.some(
-          (path) => path.replace(/[\\/]+$/, "").toLowerCase() === key,
-        );
-        if (already) {
-          ctx.toast("That folder is already excluded.", "warn");
-        } else {
-          state.settings.extraProtected.push(folder);
-          markSettingsDirty();
-          renderExclusions();
-        }
+      let watchFolders = [];
+      try {
+        const watch = await invoke("watch_status");
+        watchFolders = watch?.enabled ? watch.folders ?? [] : [];
+      } catch {
+        // The picker still works without the Watch roots.
       }
+      const picked = await invoke("pick_exclusion_parent", {
+        activeRoots: [...activeRoots(), ...watchFolders],
+      });
+      if (!picked) return;
+      const chosen = await pickExcludedFolders({
+        parent: picked.parent,
+        folders: picked.folders ?? [],
+        excluded: state.settings.extraProtected,
+        coversActiveRoots: picked.coversActiveRoots ?? [],
+      });
+      if (chosen.length === 0) return;
+      const before = state.settings.extraProtected.length;
+      state.settings.extraProtected = mergeExcluded(
+        state.settings.extraProtected,
+        chosen,
+      );
+      const added = state.settings.extraProtected.length - before;
+      if (added === 0) {
+        ctx.toast("Those folders are already excluded.", "warn");
+        return;
+      }
+      for (const folder of chosen) state.missingExclusions.delete(pathKey(folder));
+      markSettingsDirty();
+      renderExclusions();
+      ctx.toast(
+        `Added ${formatNumber(added)} excluded subfolder${added === 1 ? "" : "s"}.`,
+        "info",
+      );
     } catch (error) {
-      ctx.toast(`Could not open the folder picker: ${String(error)}`, "error");
+      ctx.toast(`Could not choose subfolders: ${String(error)}`, "error");
     } finally {
       state.pickingExclusion = false;
       updateDirtyUi();
+      if (addExclusionButton.isConnected) addExclusionButton.focus();
     }
+  }
+
+  async function clearAllExclusions() {
+    if (!state.loaded || state.savingSettings) return;
+    const folders = state.settings.extraProtected ?? [];
+    if (folders.length === 0) return;
+    const confirmed = await confirmDialog({
+      title: "Remove every exclusion?",
+      message:
+        "Organize, Cleanup and Watch will scan these folders again, and Save settings is still required.",
+      details: [["Folders", formatNumber(folders.length)]],
+      confirmLabel: "Remove all",
+      cancelLabel: "Cancel",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    state.settings.extraProtected = [];
+    state.missingExclusions.clear();
+    markSettingsDirty();
+    renderExclusions();
+    addExclusionButton.focus();
+    ctx.toast("All exclusions removed from the draft.", "info");
   }
 
   function maybeFocusExclusions() {
@@ -503,7 +583,13 @@ export function render(root, ctx) {
     rulesList.toggleAttribute("inert", !state.loaded || busy);
     addExclusionButton.lastElementChild.textContent = state.pickingExclusion
       ? "Choosing..."
-      : "Add folder";
+      : "Add folders";
+    addExclusionButton.disabled = !state.loaded || busy || state.pickingExclusion;
+    clearAllButton.disabled =
+      !state.loaded ||
+      busy ||
+      state.pickingExclusion ||
+      (state.settings.extraProtected ?? []).length === 0;
     rulesStatus.hidden = !state.rulesDirty;
     settingsStatus.hidden = !state.settingsDirty;
   }
@@ -698,6 +784,7 @@ export function render(root, ctx) {
       state.config.settings = settings;
       state.settings = { ...settings, extraProtected: [...settings.extraProtected] };
       state.settingsDirty = false;
+      await refreshExclusionHealth();
       populateSettings();
       updateDirtyUi();
       ctx.toast("Settings saved.", "info");
@@ -750,6 +837,7 @@ export function render(root, ctx) {
         extraProtected: [...(config.settings?.extraProtected ?? [])],
         excludeGlobs: [...(config.settings?.excludeGlobs ?? [])],
       };
+      await refreshExclusionHealth();
       state.loaded = true;
       populateSettings();
       renderRules();
@@ -779,6 +867,7 @@ export function render(root, ctx) {
     markSettingsDirty();
   });
   addExclusionButton.addEventListener("click", () => void addExclusion());
+  clearAllButton.addEventListener("click", () => void clearAllExclusions());
 
   void load();
 }

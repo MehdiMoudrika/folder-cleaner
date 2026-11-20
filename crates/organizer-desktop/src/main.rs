@@ -86,6 +86,8 @@ fn main() {
             commands::watch_apply,
             commands::watch_stop,
             commands::pick_folder,
+            commands::pick_exclusion_parent,
+            commands::exclusion_health,
             commands::env_info,
             commands::open_path,
             commands::quit,

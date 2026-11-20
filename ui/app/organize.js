@@ -3,6 +3,7 @@
 // user confirms, and every filesystem string is rendered with textContent.
 
 import { confirmDialog } from "./dialog.js";
+import { setActiveRoot } from "./active-roots.js";
 import { exclusionSummary } from "./exclusions.js";
 import { icon } from "./icons.js";
 import { channel, invoke } from "./ipc.js";
@@ -643,6 +644,7 @@ export function render(root, ctx) {
   }
 
   function resetPlan() {
+    setActiveRoot("organize", "");
     state.scan = null;
     state.selected = new Set();
     state.preview = null;
@@ -664,6 +666,7 @@ export function render(root, ctx) {
 
     state.busy = "scan";
     state.progress = { phase: "scan", done: 0, total: 0 };
+    setActiveRoot("organize", "");
     state.scan = null;
     state.selected = new Set();
     state.preview = null;
@@ -683,6 +686,7 @@ export function render(root, ctx) {
         }),
       });
       state.scan = dto;
+      setActiveRoot("organize", dto.plan.root);
       state.selected = new Set(moveIndices());
       if (!state.conflictTouched) {
         state.conflict = dto.plan.conflict || state.conflict;
@@ -775,6 +779,7 @@ export function render(root, ctx) {
         }),
       });
       state.result = { runId: executed.runId, report: executed.report ?? {} };
+      setActiveRoot("organize", "");
       state.scan = null;
       state.selected = new Set();
       state.preview = null;
@@ -814,6 +819,7 @@ export function render(root, ctx) {
   });
   pathInput.addEventListener("input", () => {
     if (state.scan && pathInput.value.trim() !== state.scan.plan.root) {
+      setActiveRoot("organize", "");
       state.scan = null;
       state.selected = new Set();
       state.preview = null;

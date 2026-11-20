@@ -54,6 +54,15 @@ pub enum WatchEvent {
 /// One organize pass. Returns (run_id, moves); run_id is empty when there
 /// was nothing to move (no journal is created for empty passes).
 pub fn organize_once(root: &Path, cfg: &Config, data_dir: &Path) -> Result<(String, usize)> {
+    organize_once_impl(root, cfg, data_dir, None)
+}
+
+fn organize_once_impl(
+    root: &Path,
+    cfg: &Config,
+    data_dir: &Path,
+    config_path: Option<&Path>,
+) -> Result<(String, usize)> {
     let policy = SafetyPolicy::from_settings(&cfg.settings);
     let rs = rules::compile(cfg, &policy)?;
     let root_c = crate::safety::canonical_lossy(root);
@@ -65,8 +74,21 @@ pub fn organize_once(root: &Path, cfg: &Config, data_dir: &Path) -> Result<(Stri
     }
     let mut exclude_paths = vec![data_dir.to_path_buf()];
     let cfg_path = crate::config::locate_config();
-    if !exclude_paths.contains(&cfg_path) {
+    if !exclude_paths
+        .iter()
+        .any(|p| crate::safety::path_eq(p, &cfg_path))
+    {
         exclude_paths.push(cfg_path);
+    }
+    // A custom --config path may live inside the watched root; never move the
+    // file the pass is reading its exclusions from.
+    if let Some(custom) = config_path {
+        if !exclude_paths
+            .iter()
+            .any(|p| crate::safety::path_eq(p, custom))
+        {
+            exclude_paths.push(custom.to_path_buf());
+        }
     }
     let scanned = scan::scan(
         &root_c,
@@ -83,6 +105,36 @@ pub fn organize_once(root: &Path, cfg: &Config, data_dir: &Path) -> Result<(Stri
     let mut j = Journal::create_tagged(&runs, &run_id, &root_c, Some("watch"))?;
     let report = execute::execute(&p, &policy, &WindowsBin, &mut j, false)?;
     Ok((run_id, report.moves.len()))
+}
+
+/// Refresh only the exclusion list from disk. A missing config means the
+/// default (no exclusions); an unreadable one is an error so the pass is
+/// skipped instead of running with a stale list.
+pub fn reload_exclusions(cfg: &mut Config, config_path: &Path) -> Result<()> {
+    match Config::load(config_path) {
+        Ok(fresh) => {
+            cfg.settings.extra_protected = fresh.settings.extra_protected;
+            Ok(())
+        }
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            cfg.settings.extra_protected.clear();
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Organize once after re-reading the live exclusion list, so a settings save
+/// takes effect on the next debounce pass without restarting the watcher.
+pub fn organize_once_reloading(
+    root: &Path,
+    cfg: &Config,
+    data_dir: &Path,
+    config_path: &Path,
+) -> Result<(String, usize)> {
+    let mut cfg = cfg.clone();
+    reload_exclusions(&mut cfg, config_path)?;
+    organize_once_impl(root, &cfg, data_dir, Some(config_path))
 }
 
 pub struct WatchHandle {
@@ -108,15 +160,17 @@ impl Drop for WatchHandle {
 
 /// Spawn a watcher thread for one folder. Events are debounced: a burst
 /// produces ONE organize pass after `debounce` of quiet. Writes inside
-/// `data_dir` (journals) never retrigger.
+/// `data_dir`, the config file or an excluded folder never retrigger.
+/// `config_path` enables re-reading `extra_protected` before every pass.
 pub fn spawn(
     root: PathBuf,
     cfg: Config,
     data_dir: PathBuf,
+    config_path: Option<PathBuf>,
     debounce: Duration,
     tx: mpsc::Sender<WatchEvent>,
 ) -> Result<WatchHandle> {
-    spawn_inner(root, cfg, data_dir, debounce, tx, None)
+    spawn_inner(root, cfg, data_dir, config_path, debounce, tx, None)
 }
 
 /// Same as [`spawn`], but every organize pass holds `lock` for its whole
@@ -125,17 +179,19 @@ pub fn spawn_guarded(
     root: PathBuf,
     cfg: Config,
     data_dir: PathBuf,
+    config_path: Option<PathBuf>,
     debounce: Duration,
     tx: mpsc::Sender<WatchEvent>,
     lock: Arc<Mutex<()>>,
 ) -> Result<WatchHandle> {
-    spawn_inner(root, cfg, data_dir, debounce, tx, Some(lock))
+    spawn_inner(root, cfg, data_dir, config_path, debounce, tx, Some(lock))
 }
 
 fn spawn_inner(
     root: PathBuf,
     cfg: Config,
     data_dir: PathBuf,
+    config_path: Option<PathBuf>,
     debounce: Duration,
     tx: mpsc::Sender<WatchEvent>,
     lock: Option<Arc<Mutex<()>>>,
@@ -155,6 +211,9 @@ fn spawn_inner(
     let thread = std::thread::spawn(move || {
         let _ = tx.send(WatchEvent::Started(root.clone()));
 
+        let mut event_filter = event_excludes(&cfg, &data_dir, config_path.as_deref());
+        let mut filter_cfg = cfg.clone();
+        let mut last_config_stamp = config_path.as_deref().and_then(config_stamp);
         let mut deadline: Option<Instant> = None;
         loop {
             if stop2.load(Ordering::SeqCst) {
@@ -166,7 +225,22 @@ fn spawn_inner(
                 .min(Duration::from_millis(300));
             match erx.recv_timeout(wait) {
                 Ok(Ok(ev)) => {
-                    if relevant(&ev, &data_dir) {
+                    // A config write changes the exclusion set used for event
+                    // filtering immediately, including removals.
+                    if let Some(path) = config_path.as_deref() {
+                        let stamp = config_stamp(path);
+                        if stamp != last_config_stamp {
+                            last_config_stamp = stamp;
+                            if reload_exclusions(&mut filter_cfg, path).is_ok() {
+                                event_filter = event_excludes(
+                                    &filter_cfg,
+                                    &data_dir,
+                                    config_path.as_deref(),
+                                );
+                            }
+                        }
+                    }
+                    if relevant(&ev, &event_filter) {
                         deadline = Some(Instant::now() + debounce);
                     }
                 }
@@ -177,15 +251,33 @@ fn spawn_inner(
                     if let Some(d) = deadline {
                         if Instant::now() >= d {
                             deadline = None;
+                            let mut pass_cfg = cfg.clone();
                             let result = match &lock {
                                 Some(guard) => {
                                     let _held = guard.lock().unwrap_or_else(|e| e.into_inner());
-                                    organize_once(&root, &cfg, &data_dir)
+                                    organize_once_reloading_locked(
+                                        &root,
+                                        &mut pass_cfg,
+                                        &data_dir,
+                                        config_path.as_deref(),
+                                    )
                                 }
-                                None => organize_once(&root, &cfg, &data_dir),
+                                None => organize_once_reloading_locked(
+                                    &root,
+                                    &mut pass_cfg,
+                                    &data_dir,
+                                    config_path.as_deref(),
+                                ),
                             };
                             match result {
                                 Ok((run_id, moves)) => {
+                                    event_filter = event_excludes(
+                                        &pass_cfg,
+                                        &data_dir,
+                                        config_path.as_deref(),
+                                    );
+                                    last_config_stamp =
+                                        config_path.as_deref().and_then(config_stamp);
                                     let _ = tx.send(WatchEvent::Organized {
                                         root: root.clone(),
                                         run_id,
@@ -214,17 +306,86 @@ fn spawn_inner(
     })
 }
 
-fn relevant(ev: &notify::Event, data_dir: &Path) -> bool {
+/// Reload inside the caller's lock so a config save cannot interleave with the
+/// pass. Returns the refreshed exclusions through `cfg` for the event filter.
+fn organize_once_reloading_locked(
+    root: &Path,
+    cfg: &mut Config,
+    data_dir: &Path,
+    config_path: Option<&Path>,
+) -> Result<(String, usize)> {
+    if let Some(path) = config_path {
+        reload_exclusions(cfg, path)?;
+    }
+    organize_once_impl(root, cfg, data_dir, config_path)
+}
+
+fn event_excludes(cfg: &Config, data_dir: &Path, config_path: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = vec![crate::safety::canonical_lossy(data_dir)];
+    if let Some(path) = config_path {
+        let path = crate::safety::canonical_lossy(path);
+        if !out.iter().any(|x| crate::safety::path_eq(x, &path)) {
+            out.push(path);
+        }
+    }
+    for path in &cfg.settings.extra_protected {
+        let path = crate::safety::canonical_lossy(path);
+        if !out.iter().any(|x| crate::safety::path_eq(x, &path)) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+fn config_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()?))
+}
+
+fn relevant(ev: &notify::Event, excludes: &[PathBuf]) -> bool {
     let kind_ok = matches!(
         ev.kind,
         EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
     );
-    if !kind_ok {
+    if !kind_ok || ev.paths.is_empty() {
         return false;
     }
-    let data_c = crate::safety::canonical_lossy(data_dir);
-    !ev.paths.iter().any(|p| {
+    // Ignore a batch only when every path is in the data/config/excluded set.
+    ev.paths.iter().any(|p| {
         let pc = crate::safety::canonical_lossy(p);
-        pc.starts_with(&data_c)
+        !excludes
+            .iter()
+            .any(|x| crate::safety::path_starts_with(&pc, x))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::ModifyKind;
+
+    fn ev(paths: &[&str]) -> notify::Event {
+        notify::Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: paths.iter().map(PathBuf::from).collect(),
+            attrs: Default::default(),
+        }
+    }
+
+    #[test]
+    fn event_filter_ignores_excluded_and_data_paths_only() {
+        let excludes = vec![
+            crate::safety::canonical_lossy(Path::new(r"C:\root\build")),
+            crate::safety::canonical_lossy(Path::new(r"C:\root\data")),
+        ];
+        assert!(!relevant(&ev(&[r"C:\root\build\out.bin"]), &excludes));
+        assert!(!relevant(&ev(&[r"C:\ROOT\BUILD\OUT.BIN"]), &excludes));
+        assert!(!relevant(&ev(&[r"C:\root\data\runs\a.jsonl"]), &excludes));
+        assert!(relevant(&ev(&[r"C:\root\inbox\a.jpg"]), &excludes));
+        assert!(relevant(
+            &ev(&[r"C:\root\build\out.bin", r"C:\root\inbox\a.jpg"]),
+            &excludes
+        ));
+        assert!(!relevant(&ev(&[]), &excludes));
+    }
 }

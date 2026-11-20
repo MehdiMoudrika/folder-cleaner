@@ -96,7 +96,10 @@ pub fn scan(
             });
             return false;
         }
-        if exclude_paths.iter().any(|x| p.starts_with(x)) {
+        if exclude_paths
+            .iter()
+            .any(|x| safety::path_starts_with(&p, x))
+        {
             pruned.push(Skipped {
                 path: p.to_path_buf(),
                 reason: "excluded path".into(),
@@ -189,7 +192,10 @@ pub fn scan(
                     result.skipped.push(skip("protected path"));
                     continue;
                 }
-                if exclude_paths.iter().any(|x| p.starts_with(x)) {
+                if exclude_paths
+                    .iter()
+                    .any(|x| safety::path_starts_with(&p, x))
+                {
                     result.skipped.push(skip("excluded path"));
                     continue;
                 }

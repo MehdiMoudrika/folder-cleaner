@@ -44,6 +44,38 @@ fn organize_once_moves_and_journals_then_noop() {
 }
 
 #[test]
+fn reload_exclusions_protects_next_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let project = root.join("projects").join("alpha");
+    let inbox = root.join("inbox");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::create_dir_all(&inbox).unwrap();
+    write(&project.join("main.rs"), "fn main() {}");
+    write(&inbox.join("photo.jpg"), "j");
+
+    let config_path = root.join("organizer.toml");
+    let mut saved = cfg();
+    saved.settings.extra_protected = vec![project.clone()];
+    std::fs::write(&config_path, saved.to_toml().unwrap()).unwrap();
+
+    let data = root.join("data");
+    // The watcher's spawn config has no exclusions; the pass must read the
+    // saved list and leave the project untouched.
+    let (run_id, moves) =
+        watch::organize_once_reloading(root, &cfg(), &data, &config_path).unwrap();
+    assert_eq!(
+        moves,
+        1,
+        "config={}",
+        std::fs::read_to_string(&config_path).unwrap()
+    );
+    assert!(!run_id.is_empty());
+    assert!(project.join("main.rs").exists(), "project must stay intact");
+    assert!(root.join("Images").join("photo.jpg").exists());
+}
+
+#[test]
 fn watch_settings_serde_roundtrip() {
     let s = WatchSettings {
         enabled: true,
@@ -83,6 +115,7 @@ fn watch_auto_organizes_new_file_and_stops() {
         root.clone(),
         cfg(),
         data,
+        None,
         Duration::from_millis(300),
         tx,
     )
@@ -108,6 +141,7 @@ fn watch_burst_coalesces_into_one_run() {
         root.clone(),
         cfg(),
         data,
+        None,
         Duration::from_millis(600),
         tx,
     )
@@ -139,6 +173,7 @@ fn watch_never_deletes_and_ignores_data_dir_writes() {
         root.clone(),
         cfg(),
         data,
+        None,
         Duration::from_millis(300),
         tx,
     )
@@ -164,6 +199,7 @@ fn guarded_watch_waits_for_op_lock() {
         root.clone(),
         cfg(),
         data,
+        None,
         Duration::from_millis(300),
         tx,
         lock.clone(),

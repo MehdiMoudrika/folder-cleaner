@@ -467,6 +467,33 @@ impl ConfigDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExclusionFolderDto {
+    pub name: String,
+    pub path: String,
+    pub hidden: bool,
+    pub system: bool,
+    /// `.git`, `Cargo.toml` or `package.json` is present. Badge only.
+    pub project: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExclusionParentDto {
+    pub parent: String,
+    pub folders: Vec<ExclusionFolderDto>,
+    /// Active scan/watch roots that are this folder or inside it.
+    pub covers_active_roots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExclusionHealthDto {
+    pub total: u64,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileTypeEntryDto {
     pub extension: String,
     pub label: String,

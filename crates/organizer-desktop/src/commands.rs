@@ -3,9 +3,9 @@
 //! blocking pool and reports through `ipc::Channel<Progress>`.
 
 use crate::dto::{
-    stamp_of, CatalogDto, CleanupReportDto, ConfigDto, EnvInfo, ExecutedDto, JournalStamp, PlanDto,
-    Progress, RuleDto, RunInfo, RunReportDto, ScanPlanDto, UndoReportDto, WatchEventDto,
-    WatchSettingsDto, WatchStatusDto,
+    stamp_of, CatalogDto, CleanupReportDto, ConfigDto, EnvInfo, ExecutedDto, ExclusionFolderDto,
+    ExclusionHealthDto, ExclusionParentDto, JournalStamp, PlanDto, Progress, RuleDto, RunInfo,
+    RunReportDto, ScanPlanDto, UndoReportDto, WatchEventDto, WatchSettingsDto, WatchStatusDto,
 };
 use crate::state::{AppState, CachedAnalytics};
 use organizer_core::analytics::{self, Analytics};
@@ -14,7 +14,7 @@ use organizer_core::cleanup;
 use organizer_core::config::{self, Config};
 use organizer_core::execute::{self, WindowsBin};
 use organizer_core::journal::{self, Journal, OpRecord};
-use organizer_core::safety::SafetyPolicy;
+use organizer_core::safety::{self, SafetyPolicy};
 use organizer_core::watch::{self, WatchEvent, WatchSettings};
 use organizer_core::{plan, rules, scan, undo};
 use std::collections::HashSet;
@@ -747,6 +747,7 @@ pub fn apply_watch(app: &AppHandle, settings: WatchSettings) -> Result<WatchStat
             folder.clone(),
             cfg.clone(),
             dir.clone(),
+            Some(config_path()),
             Duration::from_secs(settings.debounce_secs.clamp(1, 3600)),
             tx.clone(),
             op_lock.clone(),
@@ -887,6 +888,129 @@ pub async fn quit(app: AppHandle) -> Result<(), String> {
     .map_err(to_err)
 }
 
+// ------------------------------------------------------------- exclusions
+
+#[cfg(windows)]
+fn folder_flags(md: &std::fs::Metadata) -> (bool, bool) {
+    use std::os::windows::fs::MetadataExt;
+    let attrs = md.file_attributes();
+    (
+        attrs & organizer_core::safety::FILE_ATTRIBUTE_HIDDEN != 0,
+        attrs & organizer_core::safety::FILE_ATTRIBUTE_SYSTEM != 0,
+    )
+}
+
+#[cfg(not(windows))]
+fn folder_flags(_md: &std::fs::Metadata) -> (bool, bool) {
+    (false, false)
+}
+
+/// Immediate child directories of `parent`, sorted by display name. Hidden and
+/// system folders are included with flags so the checklist can filter them.
+/// Nothing is descended, so junctions are listed but never followed here.
+fn list_immediate_subfolders(parent: &Path) -> Result<Vec<ExclusionFolderDto>, String> {
+    let entries = std::fs::read_dir(safety::long_path(parent))
+        .map_err(|e| format!("{}: {e}", parent.display()))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(md) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !md.is_dir() {
+            continue;
+        }
+        let (hidden, system) = folder_flags(&md);
+        let project = path.join(".git").exists()
+            || path.join("Cargo.toml").exists()
+            || path.join("package.json").exists();
+        out.push(ExclusionFolderDto {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            path: path.display().to_string(),
+            hidden,
+            system,
+            project,
+        });
+    }
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(out)
+}
+
+/// Active roots that the chosen parent would cover (equal or ancestor).
+fn covered_active_roots(parent: &Path, roots: &[String]) -> Vec<String> {
+    let parent = safety::canonical_lossy(parent);
+    let mut out: Vec<String> = Vec::new();
+    for root in roots {
+        if root.trim().is_empty() {
+            continue;
+        }
+        let root = safety::canonical_lossy(Path::new(root));
+        if safety::path_starts_with(&root, &parent) {
+            let text = root.display().to_string();
+            if !out.iter().any(|x| safety::path_eq(Path::new(x), &root)) {
+                out.push(text);
+            }
+        }
+    }
+    out
+}
+
+/// Open the native picker and return that folder plus its child list. The
+/// webview supplies no path, so it cannot enumerate arbitrary locations.
+#[tauri::command]
+pub async fn pick_exclusion_parent(
+    window: tauri::Window,
+    active_roots: Vec<String>,
+) -> Result<Option<ExclusionParentDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choose a folder whose subfolders you want to exclude")
+            .set_parent(&window)
+            .pick_folder()
+        else {
+            return Ok(None);
+        };
+        let parent = safety::canonical_lossy(&folder);
+        let folders = list_immediate_subfolders(&parent)?;
+        let covers = covered_active_roots(&parent, &active_roots);
+        Ok(Some(ExclusionParentDto {
+            parent: parent.display().to_string(),
+            folders,
+            covers_active_roots: covers,
+        }))
+    })
+    .await
+    .map_err(to_err)?
+}
+
+fn missing_exclusions(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| std::fs::metadata(safety::long_path(path)).is_err())
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
+/// Whether each saved exclusion path still exists. Missing paths remain in the
+/// TOML but cannot protect anything until the folder is recreated or removed.
+#[tauri::command]
+pub async fn exclusion_health() -> Result<ExclusionHealthDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = load_config()?;
+        Ok(ExclusionHealthDto {
+            total: cfg.settings.extra_protected.len() as u64,
+            missing: missing_exclusions(&cfg.settings.extra_protected),
+        })
+    })
+    .await
+    .map_err(to_err)?
+}
+
 // ------------------------------------------------------------------ dialog
 /// Folder picker owned by the Tauri window, so it can never open behind it.
 #[tauri::command]
@@ -929,6 +1053,69 @@ mod tests {
         assert!(!valid_run_id("20261120-111500-"));
         assert!(!valid_run_id("../20261120-111500"));
         assert!(!valid_run_id("20261120-111500-abc"));
+    }
+
+    #[test]
+    fn subfolder_listing_sorts_and_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("beta")).unwrap();
+        std::fs::create_dir_all(root.join("Alpha").join("nested")).unwrap();
+        std::fs::write(root.join("file.txt"), "x").unwrap();
+        std::fs::write(root.join("Alpha").join("package.json"), "{}").unwrap();
+        let folders = list_immediate_subfolders(root).unwrap();
+        let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha", "beta"]);
+        assert!(folders[0].project);
+        assert!(!folders[1].project);
+        assert!(folders.iter().all(|f| !f.name.contains("nested")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn subfolder_listing_reports_hidden_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let hidden = dir.path().join("secret");
+        std::fs::create_dir(&hidden).unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "attrib", "+h", hidden.to_str().unwrap()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let folders = list_immediate_subfolders(dir.path()).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert!(folders[0].hidden);
+    }
+
+    #[test]
+    fn active_root_warning_covers_children_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("Projects");
+        let child = parent.join("alpha");
+        std::fs::create_dir_all(&child).unwrap();
+        let outside = dir.path().join("Other");
+        std::fs::create_dir_all(&outside).unwrap();
+        let roots = vec![
+            child.display().to_string(),
+            outside.display().to_string(),
+        ];
+        let covers = covered_active_roots(&parent, &roots);
+        assert_eq!(covers.len(), 1);
+        assert!(covers[0].ends_with("alpha"));
+    }
+
+    #[test]
+    fn missing_exclusions_accept_files_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("protected.txt");
+        std::fs::write(&file, "x").unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let missing = dir.path().join("gone");
+        let paths = vec![file, folder, missing.clone()];
+        let found = missing_exclusions(&paths);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0], missing.display().to_string());
     }
 
     #[test]

@@ -1,0 +1,8 @@
+{
+  "name": "folder-organizer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:js": "node --test scripts/*.test.mjs"
+  }
+}

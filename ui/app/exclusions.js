@@ -38,11 +38,26 @@ export function exclusionSummary(ctx, { note = "" } = {}) {
   box.appendChild(manage);
 
   invoke("config_load")
-    .then((config) => {
+    .then(async (config) => {
       const list = config?.settings?.extraProtected ?? [];
+      let missing = [];
+      try {
+        missing = (await invoke("exclusion_health"))?.missing ?? [];
+      } catch {
+        // A health read failure must not hide the configured list.
+      }
       if (list.length === 0) {
         text.textContent = "No subfolders excluded";
         box.removeAttribute("title");
+      } else if (missing.length > 0) {
+        text.textContent =
+          `${formatNumber(list.length)} subfolder${list.length === 1 ? "" : "s"} excluded` +
+          ` \u00b7 ${formatNumber(missing.length)} missing`;
+        box.classList.add("exclusions-summary--warning");
+        mark.replaceChildren(icon("alert", { size: 14 }));
+        box.title =
+          `${list.join("\n")}\n\nMissing paths (no longer protect anything):\n` +
+          missing.join("\n");
       } else {
         text.textContent = `${formatNumber(list.length)} subfolder${list.length === 1 ? "" : "s"} excluded`;
         box.title = list.join("\n");

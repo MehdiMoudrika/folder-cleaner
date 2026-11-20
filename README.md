@@ -82,7 +82,7 @@ Quit) to return or exit.
   modified/created date bounds, source under). Saving compiles the rules first, so
   a bad regex, glob or protected destination is reported on the rule and never
   written. The safety settings card edits include hidden/system, protect system,
-  conflict policy and **Excluded subfolders** (Add folder / Remove).
+  conflict policy and **Excluded subfolders** (Add folders checklist / Remove).
 - **History** - newest-first table of runs with status, moves, bytes, recycled
   count and root. Undo opens a dry-run preview with the moves that will be
   reversed, a manual Recycle Bin restore list, and a warning if watch mode is
@@ -122,14 +122,22 @@ folder lives inside that tree, its files would be separated into the root's
 category folders. Keep it intact by adding the project folder to the shared
 **Excluded subfolders** list:
 
-1. Rules → Safety and settings → Excluded subfolders → Add folder.
-2. Pick the project folder. A parent folder excludes everything inside it.
+1. Rules → Safety and settings → Excluded subfolders → Add folders.
+2. Pick a parent folder once, then tick any of its immediate subfolders (or the
+   parent itself). A ticked folder excludes everything inside it.
 3. Save settings.
+
+The checklist has a name filter, Select all / Clear, and a hidden/system toggle;
+Project badges mark folders containing `.git`, `Cargo.toml` or `package.json`.
+Already-excluded rows are ticked and disabled. Clear all removes the whole draft
+list after a confirmation. Paths that no longer exist show a Missing badge and a
+missing count in the operation summaries, because they protect nothing.
 
 The same list applies to all three operations and is re-checked at Execute. Each
 of Organize, Cleanup and Watch shows a summary line with the count and a Manage
-link that opens this editor. If Watch is running, press Apply after changing the
-list; watchers read the list when they start.
+link that opens this editor. Watchers re-read the exclusion list before every
+pass, so saving a new exclusion needs no Apply; Apply is still used to change
+watched folders or debounce.
 
 The list is stored as `extra_protected` in `organizer.toml`. Adding a folder that
 is the selected scan root itself makes that scan refuse the root with the usual
@@ -188,10 +196,10 @@ organizer watch C:\Users\me\Downloads --debounce-secs 5    # Ctrl+C to stop
   non-empty run, so `organizer undo <RUN_ID>` works as usual.
 - Writes inside the journal/data folder never retrigger a run.
 - Watch settings persist to `data/watch.toml`. The desktop Watch screen shows the
-  saved folders and the applied state; saved watch mode resumes when the app starts,
-  Apply starts the watchers for the current session, and re-applies them after a
-  settings or exclusion change (watchers read the list when they start). Closing the
-  window while watching hides to the tray and keeps organizing.
+  saved folders and the applied state; saved watch mode resumes when the app starts.
+  Exclusions are re-read before every pass; Apply reloads changed
+  folders/debounce. Closing the window while watching hides to the tray and keeps
+  organizing.
 - The desktop app shows a live event feed and the active folder count.
 
 ## Scheduled runs (Task Scheduler)

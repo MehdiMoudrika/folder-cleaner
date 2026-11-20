@@ -162,7 +162,7 @@ pub fn execute_with_progress(
             Action::Skip { .. } => None,
         };
         if let Some(path) = source {
-            if !safety::canonical_lossy(path).starts_with(&root) {
+            if !safety::path_starts_with(&safety::canonical_lossy(path), &root) {
                 report.errors.push((
                     path.clone(),
                     "path is outside the scan root".to_string(),
@@ -171,7 +171,7 @@ pub fn execute_with_progress(
                 continue;
             }
             if matches!(action, Action::Delete { .. })
-                && safety::canonical_lossy(path) == root
+                && safety::path_eq(&safety::canonical_lossy(path), &root)
             {
                 report.errors.push((
                     path.clone(),

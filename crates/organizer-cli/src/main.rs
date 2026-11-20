@@ -267,11 +267,13 @@ fn main() -> Result<()> {
         } => {
             let cfg = load_config(&cli)?;
             let dd = data_dir(&cli);
+            let cfg_path = cli.config.clone().unwrap_or_else(config::locate_config);
             let (tx, rx) = std::sync::mpsc::channel();
             let handle = organizer_core::watch::spawn(
                 root.clone(),
                 cfg,
                 dd,
+                Some(cfg_path),
                 std::time::Duration::from_secs(*debounce_secs),
                 tx,
             )?;

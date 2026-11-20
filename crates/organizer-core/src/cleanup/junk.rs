@@ -105,7 +105,9 @@ pub fn empty_folders(
                 || (!policy.include_hidden && attrs & safety::FILE_ATTRIBUTE_HIDDEN != 0)
                 || (!policy.include_system && attrs & safety::FILE_ATTRIBUTE_SYSTEM != 0)
                 || excludes.is_match(name.as_ref())
-                || exclude_paths.iter().any(|x| p.starts_with(x));
+                || exclude_paths
+                    .iter()
+                    .any(|x| safety::path_starts_with(&p, x));
             if disqualified {
                 // Never descend, but mark it so its parents are not mistaken
                 // for empty just because the subtree was pruned.
@@ -132,7 +134,9 @@ pub fn empty_folders(
             || (!policy.include_hidden && attrs & safety::FILE_ATTRIBUTE_HIDDEN != 0)
             || (!policy.include_system && attrs & safety::FILE_ATTRIBUTE_SYSTEM != 0)
             || excludes.is_match(name.as_ref())
-            || exclude_paths.iter().any(|x| p.starts_with(x));
+            || exclude_paths
+                .iter()
+                .any(|x| safety::path_starts_with(&p, x));
         if disqualified {
             non_empty.insert(p);
             continue;
